@@ -26,6 +26,8 @@ Usage ("anima" is an alias of "kinetra"):
   kinetra guide                                         primer for agents
   kinetra mcp [--live] [--port ${DEFAULT_BRIDGE_PORT}] [--token-file path] [--root dir]...
                                                           MCP server on stdio (headless, or --live to drive the open window)
+  kinetra prompt wait [--seconds 50]                    next prompt typed in the open window (JSON, or null)
+  kinetra prompt done <id> [note]                       tell the person it is handled
   kinetra setup kiro [--live] [--global] [--dir project]
                                                           add Kinetra to Kiro: MCP server and steering file
   kinetra --version
@@ -76,6 +78,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       root: { type: "string", multiple: true },
       global: { type: "boolean" },
       dir: { type: "string" },
+      seconds: { type: "string" },
     },
   });
   const open = (file: string) => {
@@ -145,6 +148,13 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       } catch (e) {
         fail(`setup: ${(e as Error).message}`);
       }
+    }
+    case "prompt": {
+      const window = new BridgeBackend(`http://127.0.0.1:${o.port ?? DEFAULT_BRIDGE_PORT}`, o["token-file"] ?? DEFAULT_TOKEN_FILE);
+      if (rest[0] === "wait") return print(JSON.stringify(await window.nextPrompt(num(o.seconds) ?? 50)));
+      const id = Number(rest[1]);
+      if (rest[0] !== "done" || !Number.isInteger(id)) fail("prompt: use kinetra prompt wait, or kinetra prompt done <id> [note]");
+      return print(await window.promptDone(id, rest.slice(2).join(" ") || undefined));
     }
     case "mcp": {
       const backend = o.live ? new BridgeBackend(`http://127.0.0.1:${o.port ?? DEFAULT_BRIDGE_PORT}`, o["token-file"] ?? DEFAULT_TOKEN_FILE) : new LocalBackend();

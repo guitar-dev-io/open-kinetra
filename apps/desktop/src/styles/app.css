@@ -252,6 +252,14 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 12p
 .motion .ib { position: absolute; right: 18px; bottom: 18px; background: var(--elevated); color: var(--text); box-shadow: 0 0 0 1px var(--border); }
 .context { display: flex; flex-wrap: wrap; gap: var(--s1); }
 .context span { padding: 1px 7px; border-radius: 4px; background: var(--elevated); color: var(--text-2); font-size: 11.5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prompts { display: flex; flex-direction: column; gap: var(--s2); margin: 0; padding: 0; list-style: none; }
+.prompts li { padding: var(--s2); border: 1px solid var(--border); border-left: 3px solid var(--warn); border-radius: var(--r-s); }
+.prompts li.taken { border-left-color: var(--accent); }
+.prompts li.done { border-left-color: var(--ok); }
+.prompts .grow { min-width: 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.prompts small { color: var(--text-3); font-size: 11px; }
+.prompts p { margin: var(--s1) 0 0; user-select: text; -webkit-user-select: text; }
+.linkish { display: inline; color: var(--accent); text-align: left; text-decoration: underline; }
 .log { margin: 0; padding: 0; list-style: none; }
 .log li { border-top: 1px solid var(--border); }
 .log li:first-child { border-top: 0; }

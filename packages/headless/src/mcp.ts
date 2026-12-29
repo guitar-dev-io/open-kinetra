@@ -6,7 +6,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { ANIMA_VERSION, createEditor, readDotLottie } from "@kinetra/core";
-import type { Backend } from "./backend.js";
+import { BridgeBackend, type Backend } from "./backend.js";
 import { GUIDE } from "./guide.js";
 import { exportTo, openAny } from "./io.js";
 import { renderContactSheet, renderPng } from "./render.js";
@@ -38,7 +38,10 @@ export function buildServer({ backend, roots = [homedir()] }: McpOptions): McpSe
     <A>(fn: (a: A) => Promise<{ content: Content[] }>) =>
     async (a: A) => {
       try {
-        return await fn(a);
+        const r = await fn(a);
+        // An agent in the middle of other work hears that the person wrote something in the window.
+        if (backend.waiting) r.content.push({ type: "text" as const, text: `Note: ${backend.waiting} prompt(s) from the person are waiting in the Kinetra window. Call prompt_wait to read them.` });
+        return r;
       } catch (e) {
         return { content: [{ type: "text" as const, text: `Error: ${(e as Error).message}` }], isError: true };
       }
@@ -49,6 +52,30 @@ export function buildServer({ backend, roots = [homedir()] }: McpOptions): McpSe
     { title: "How to use Kinetra", description: "Read first: coordinate system, node types, animation model and the recommended workflow.", inputSchema: {} },
     async () => text(`${GUIDE}\nMode: ${backend.kind === "live" ? "live (driving the open Kinetra window)" : "headless (in-memory document)"}`),
   );
+
+  if (backend instanceof BridgeBackend) {
+    server.registerTool(
+      "prompt_wait",
+      {
+        title: "Wait for a prompt from the window",
+        description:
+          "Next prompt the person typed in the Kinetra window's AI Assistant panel, waiting up to `seconds` for one. Returns {id, prompt}, or {prompt:null} when none came: call it again to keep watching if the person asked you to. Do what the prompt says, then call prompt_done.",
+        inputSchema: { seconds: z.number().min(0).max(50).default(25) },
+      },
+      async ({ seconds }, extra) => {
+        try {
+          return text((await backend.nextPrompt(seconds, extra.signal)) ?? { prompt: null });
+        } catch (e) {
+          return { content: [{ type: "text" as const, text: `Error: ${(e as Error).message}` }], isError: true };
+        }
+      },
+    );
+    server.registerTool(
+      "prompt_done",
+      { title: "Report a prompt as done", description: "Tell the person in the Kinetra window that their prompt is handled. note: one or two sentences on what changed, or why it could not be done.", inputSchema: { id: z.number().int(), note: z.string().max(2000).optional() } },
+      guard(async ({ id, note }) => text(await backend.promptDone(id, note))),
+    );
+  }
 
   server.registerTool(
     "command_list",

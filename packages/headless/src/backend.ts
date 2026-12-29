@@ -13,6 +13,13 @@ export interface Backend {
   batch(steps: { command: string; params?: unknown }[]): Promise<unknown[]>;
   document(): Promise<AnimaDocument>;
   load(doc: AnimaDocument): Promise<void>;
+  /** Prompts waiting in the window as of the last reply. */
+  readonly waiting?: number;
+}
+
+export interface WindowPrompt {
+  id: number;
+  prompt: string;
 }
 
 export class LocalBackend implements Backend {
@@ -39,6 +46,7 @@ export const DEFAULT_TOKEN_FILE = join(homedir(), ".config", "anima", "bridge.to
 export class BridgeBackend implements Backend {
   readonly kind = "live" as const;
   private token: string;
+  waiting = 0;
   constructor(
     private url = `http://127.0.0.1:${DEFAULT_BRIDGE_PORT}`,
     tokenFile = DEFAULT_TOKEN_FILE,
@@ -61,9 +69,23 @@ export class BridgeBackend implements Backend {
     } catch {
       throw new Error(`Cannot reach the Kinetra window at ${this.url}. Is the desktop app open?`);
     }
-    const body = (await res.json()) as { ok: boolean; result?: unknown; error?: string };
+    const body = (await res.json()) as { ok: boolean; result?: unknown; error?: string; prompts?: number };
+    this.waiting = body.prompts ?? 0;
     if (!body.ok) throw new Error(body.error ?? `Bridge error ${res.status}`);
     return body.result;
+  }
+
+  /** The next prompt the person sent from the window, waiting up to `seconds` for one. Null when none came. */
+  async nextPrompt(seconds: number, signal?: AbortSignal): Promise<WindowPrompt | null> {
+    const end = Date.now() + seconds * 1000;
+    for (;;) {
+      const p = (await this.rpc("prompt.next")) as WindowPrompt | null;
+      if (p || Date.now() + 1000 > end || signal?.aborted) return p;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+  promptDone(id: number, note?: string) {
+    return this.rpc("prompt.done", { id, note });
   }
 
   execute(command: string, params: unknown = {}) {

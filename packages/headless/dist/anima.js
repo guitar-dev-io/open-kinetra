@@ -32774,6 +32774,7 @@ var BridgeBackend = class {
   url;
   kind = "live";
   token;
+  waiting = 0;
   async rpc(method, params = {}) {
     let res;
     try {
@@ -32786,8 +32787,21 @@ var BridgeBackend = class {
       throw new Error(`Cannot reach the Kinetra window at ${this.url}. Is the desktop app open?`);
     }
     const body = await res.json();
+    this.waiting = body.prompts ?? 0;
     if (!body.ok) throw new Error(body.error ?? `Bridge error ${res.status}`);
     return body.result;
+  }
+  /** The next prompt the person sent from the window, waiting up to `seconds` for one. Null when none came. */
+  async nextPrompt(seconds, signal) {
+    const end = Date.now() + seconds * 1e3;
+    for (; ; ) {
+      const p = await this.rpc("prompt.next");
+      if (p || Date.now() + 1e3 > end || signal?.aborted) return p;
+      await new Promise((r) => setTimeout(r, 1e3));
+    }
+  }
+  promptDone(id, note) {
+    return this.rpc("prompt.done", { id, note });
   }
   execute(command, params = {}) {
     return this.rpc("execute", { command, params });
@@ -32824,13 +32838,15 @@ image (src data:/file/http, width, height).
 Path handles are relative to their point. Common: name, opacity 0..1, visible, locked, fill, stroke,
 blur (px), shadow {color, x, y, blur}. Shapes also have trimStart/trimEnd/trimOffset (0..1) for draw-on lines.
 fill: "#hex" | null | {type:"linear",from:{x,y},to:{x,y},stops:[{offset,color}]} | {type:"radial",center,radius,stops}.
-stroke: "#hex" | null | {paint, width, join:"round", cap:"round"}.
+stroke: "#hex" | null | {paint, width, join:"round", cap:"round", dash:[12,8], dashOffset}.
+More fills and strokes on top of those: paint.add {id, kind:"fill"|"stroke", paint, width...}, then paint.update / move / remove by index;
+keyed as paints.0.paint.color, paints.0.width.
 
 ## Animation
 anim.new creates a timeline and makes it active. keyframe.set {nodeId, prop, time, value, ease}.
 keyframe.copy + keyframe.paste {clip, time, nodeIds} repeat a move later or give it to other layers.
 Props: transform.x/y/rotation/scaleX/scaleY/originX/originY, opacity, width, height, cornerRadius,
-radius, innerRadius, fill.color, stroke.width, stroke.paint.color, blur, shadow.x/y/blur/color,
+radius, innerRadius, fill.color, stroke.width, stroke.paint.color, stroke.dashOffset, blur, shadow.x/y/blur/color,
 trimStart, trimEnd, trimOffset, fontSize, letterSpacing, points (path morph: same point count).
 Fast motion: anim.preset {nodeId, preset, time} with fadeIn, popIn, slideInUp/Left/Right/Down, bounce,
 pulse, heartbeat, float, wiggle, shake, spin, blink, draw (trim), fadeOut, popOut.
@@ -32848,11 +32864,14 @@ Animate the layers inside the main: every instance follows.
 2. command_batch with node.add steps (each returns {id}); ids are short: n1, n2...
 3. anim.new, then keyframe.set steps
 4. render_contact_sheet to see the motion, render_preview for one frame; fix and repeat
-5. export: .anima (editable), .json (Lottie), .svg, .png, .mp4, .webm, .gif
+5. export: .anima (editable), .json (Lottie), .svg, .png, .mp4, .webm, .mov, .gif (video: scale, fps, from, to, loops)
 
 Editing: node.copy / node.paste (fragments with animation), node.align, node.distribute,
 node.convertToPath, path.setPoint / insertPoint / deletePoint, import.svg {svg}, import.lottie {lottie} or the doc_import tool
 (.svg, Lottie .json or .lottie, images). Lottie imports keep keyframes; read the returned warnings.
+
+Live mode (the open window): the person can send prompts from the AI Assistant panel. When asked to watch, loop on
+prompt_wait, do what each prompt says, then prompt_done {id, note}.
 
 Tips: render_contact_sheet with mode "keys" never misses short events. Use command_batch for many steps (one undo step, atomic). doc.inspect lists ids and bounds.
 Invalid params return a readable error naming the field; fix and retry.
@@ -42776,7 +42795,9 @@ function buildServer({ backend, roots = [homedir4()] }) {
   };
   const guard = (fn) => async (a) => {
     try {
-      return await fn(a);
+      const r = await fn(a);
+      if (backend.waiting) r.content.push({ type: "text", text: `Note: ${backend.waiting} prompt(s) from the person are waiting in the Kinetra window. Call prompt_wait to read them.` });
+      return r;
     } catch (e) {
       return { content: [{ type: "text", text: `Error: ${e.message}` }], isError: true };
     }
@@ -42787,6 +42808,28 @@ function buildServer({ backend, roots = [homedir4()] }) {
     async () => text(`${GUIDE}
 Mode: ${backend.kind === "live" ? "live (driving the open Kinetra window)" : "headless (in-memory document)"}`)
   );
+  if (backend instanceof BridgeBackend) {
+    server.registerTool(
+      "prompt_wait",
+      {
+        title: "Wait for a prompt from the window",
+        description: "Next prompt the person typed in the Kinetra window's AI Assistant panel, waiting up to `seconds` for one. Returns {id, prompt}, or {prompt:null} when none came: call it again to keep watching if the person asked you to. Do what the prompt says, then call prompt_done.",
+        inputSchema: { seconds: external_exports.number().min(0).max(50).default(25) }
+      },
+      async ({ seconds }, extra) => {
+        try {
+          return text(await backend.nextPrompt(seconds, extra.signal) ?? { prompt: null });
+        } catch (e) {
+          return { content: [{ type: "text", text: `Error: ${e.message}` }], isError: true };
+        }
+      }
+    );
+    server.registerTool(
+      "prompt_done",
+      { title: "Report a prompt as done", description: "Tell the person in the Kinetra window that their prompt is handled. note: one or two sentences on what changed, or why it could not be done.", inputSchema: { id: external_exports.number().int(), note: external_exports.string().max(2e3).optional() } },
+      guard(async ({ id, note }) => text(await backend.promptDone(id, note)))
+    );
+  }
   server.registerTool(
     "command_list",
     {
@@ -42991,6 +43034,8 @@ Usage ("anima" is an alias of "kinetra"):
   kinetra guide                                         primer for agents
   kinetra mcp [--live] [--port ${DEFAULT_BRIDGE_PORT}] [--token-file path] [--root dir]...
                                                           MCP server on stdio (headless, or --live to drive the open window)
+  kinetra prompt wait [--seconds 50]                    next prompt typed in the open window (JSON, or null)
+  kinetra prompt done <id> [note]                       tell the person it is handled
   kinetra setup kiro [--live] [--global] [--dir project]
                                                           add Kinetra to Kiro: MCP server and steering file
   kinetra --version
@@ -43037,7 +43082,8 @@ async function main2(argv = process.argv.slice(2)) {
       "token-file": { type: "string" },
       root: { type: "string", multiple: true },
       global: { type: "boolean" },
-      dir: { type: "string" }
+      dir: { type: "string" },
+      seconds: { type: "string" }
     }
   });
   const open2 = (file2) => {
@@ -43107,6 +43153,13 @@ ${ATTRIBUTION}`);
       } catch (e) {
         fail(`setup: ${e.message}`);
       }
+    }
+    case "prompt": {
+      const window = new BridgeBackend(`http://127.0.0.1:${o.port ?? DEFAULT_BRIDGE_PORT}`, o["token-file"] ?? DEFAULT_TOKEN_FILE);
+      if (rest[0] === "wait") return print(JSON.stringify(await window.nextPrompt(num2(o.seconds) ?? 50)));
+      const id = Number(rest[1]);
+      if (rest[0] !== "done" || !Number.isInteger(id)) fail("prompt: use kinetra prompt wait, or kinetra prompt done <id> [note]");
+      return print(await window.promptDone(id, rest.slice(2).join(" ") || void 0));
     }
     case "mcp": {
       const backend = o.live ? new BridgeBackend(`http://127.0.0.1:${o.port ?? DEFAULT_BRIDGE_PORT}`, o["token-file"] ?? DEFAULT_TOKEN_FILE) : new LocalBackend();
