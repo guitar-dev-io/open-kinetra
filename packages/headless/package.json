@@ -1,6 +1,6 @@
 {
   "name": "open-kinetra",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Kinetra CLI and MCP server: 2D vector design and animation for people and AI agents. Exports Lottie, MP4, GIF, WebM, SVG and PNG.",
   "keywords": [
     "lottie",

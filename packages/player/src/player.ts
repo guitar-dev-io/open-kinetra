@@ -9,7 +9,7 @@ import { loadImages, renderDocument, type Ctx2D } from "../../core/src/render.js
 import { StateMachineRuntime } from "../../core/src/statemachine.js";
 import type { AnimaDocument, AnimaNode } from "../../core/src/types.js";
 
-export const PLAYER_VERSION = "0.2.0";
+export const PLAYER_VERSION = "0.3.0";
 
 const measureCtx = typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null;
 if (measureCtx)

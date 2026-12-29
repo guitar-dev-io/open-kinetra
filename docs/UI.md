@@ -11,14 +11,19 @@
 | Live MCP on macOS and Windows | The app wrote its token to the OS config folder, the CLI read `~/.config/anima` | The app now writes the documented path |
 | Agent status | Showed "connected" as soon as the port opened | Shows the port, and the last real request |
 
+## How newer parts work
+
+- **Snapping** (toolbar magnet, `Shift+G`): moving, resizing and drawing snap to the artboard, to layers beside the edited one, and to the grid while it is visible. Hold `Ctrl` or `Cmd` to skip it once.
+- **Paints**: the base fill and stroke keep their sections; "More paints" stacks extra ones on top (`paint.*` commands).
+- **Artboards**: the menu at the top left of the canvas switches, adds, copies, reorders and deletes them. The open one lives in the document's own fields and the others are parked in `artboards[].content`, so files with one artboard are unchanged. Exports use the open one.
+- **Prompts**: the panel owns a queue; agents read it with `prompt_wait`. "An agent is waiting" shows only while one looked within the last 4 seconds, and "done" only when an agent reported it.
+
 ## Not built yet
 
-These need new engine or bridge features. The UI does not pretend to have them.
+These need new engine features. The UI does not pretend to have them.
 
-1. **Send a prompt from the window to the agent.** MCP clients call Kinetra, not the other way round, so the panel copies the prompt with its context. A `prompt.*` inbox command that agents poll, or MCP sampling, would close the gap.
+1. **Artboards side by side** on the canvas, and components shared between artboards.
 2. **Shared asset library.** Components, images and colours live in one file and cannot be shared between documents.
 3. **Width and height for paths, groups and text.** The model only stores scale for them.
-4. **Multiple artboards**, and grid snapping (the grid is a visual guide).
-5. **Keyframing gradient stops from the inspector.** The engine supports `fill.stops.0.color` through `keyframe.set`.
-6. **Export settings** (scale, fps, range) and MOV in the dialog. The CLI already has scale, fps, loops and MOV.
-7. **ffmpeg discovery.** Apps started from Finder may not see a Homebrew ffmpeg on `PATH`.
+4. **Keyframing gradient stops from the inspector.** The engine supports `fill.stops.0.color` through `keyframe.set`.
+5. **Lottie expressions and text animators** on import. They are reported as notes.

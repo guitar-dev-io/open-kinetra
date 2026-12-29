@@ -12,19 +12,19 @@ action in the window is a typed command that an agent can run over MCP or the CL
 > Kinetra is a fork of [RaveAnima](https://github.com/vibecoderkz/raveanima) by Dias Zhumagaliyev, under the same MIT
 > License. The engine, renderer, file format, MCP server and CLI come from that project.
 
-- **Draw**: rectangles, ellipses, polygons, stars, pen paths with editable points, text, images, groups, solid and gradient fills, strokes, trim paths. SVG import turns files into native editable shapes. Reusable components with linked instances.
+- **Draw**: rectangles, ellipses, polygons, stars, pen paths with editable points, text, images, groups, several solid or gradient fills and strokes per layer, dashed strokes, trim paths, snapping to layers, artboard and grid. SVG import turns files into native editable shapes. Reusable components with linked instances. Several artboards per file.
 - **Animate**: timelines with loop / ping-pong, keyframes on any numeric or colour property, path morphing, easing presets, a cubic-bezier editor and a value graph editor, copy and paste keyframes, auto-key in Animate mode, animation presets.
-- **Import Lottie**: opens Lottie JSON as editable layers with keyframes, and lists what it had to approximate.
+- **Import Lottie**: opens Lottie `.json` and `.lottie` files as editable layers with keyframes, including time remapping and moving masks, and lists what it had to approximate.
 - **Interact**: state machines with inputs, states, transitions and pointer listeners, played by the `<anima-player>` web component.
-- **Export**: Lottie JSON (lottie-web, iOS, Android, Flutter, Skottie), a self-contained interactive HTML page, MP4, GIF, WebM with alpha, MOV, SVG, PNG.
-- **For agents**: every action is a typed command with undo. Agents drive the open window live, or work headless without any window, through MCP or the CLI.
+- **Export**: Lottie JSON (lottie-web, iOS, Android, Flutter, Skottie), a self-contained interactive HTML page, MP4, GIF, WebM with alpha, MOV, SVG, PNG. Size, frame rate, range and loops are adjustable.
+- **For agents**: every action is a typed command with undo. Agents drive the open window live and pick up prompts you write in it, or work headless without any window, through MCP or the CLI.
 
 Documents are plain JSON (`.anima`), easy to diff, review and generate.
 
 ## Requirements
 
 - Node.js 22.12 or newer and npm.
-- `ffmpeg` on `PATH` for video and GIF export (CLI and desktop).
+- `ffmpeg` for video and GIF export (CLI and desktop). It is found on `PATH` and in the usual Homebrew, Snap, Scoop, Chocolatey and WinGet folders; set `KINETRA_FFMPEG` to use another one.
 - For the desktop app only: Rust (stable) and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. Each OS builds its own installers.
 
 ## Quick start
@@ -50,8 +50,11 @@ npx kinetra commands                          # every command with its descripti
 npx kinetra --help
 ```
 
-Commands: `new | inspect | run | batch | export | sheet | commands | guide | mcp | setup`. The CLI bundle is committed at
+Commands: `new | inspect | run | batch | export | sheet | commands | guide | prompt | mcp | setup`. The CLI bundle is committed at
 `packages/headless/dist/anima.js`, so it works right after `npm install`; `npm run build` regenerates it.
+
+`npx kinetra` works inside this repository only: the npm package named `kinetra` is a different project. This CLI is
+prepared for npm as `open-kinetra` (not published yet).
 
 ## Agents (MCP)
 
@@ -74,7 +77,14 @@ Add `--live` to drive the open window, or `--global` to write to `~/.kiro` for e
 absolute path of this checkout, so run it again if you move the folder.
 
 MCP tools: `anima_guide`, `command_list`, `command_run`, `command_batch`, `doc_inspect`, `doc_open`, `doc_import`,
-`export`, `render_preview`, `render_contact_sheet`.
+`export`, `render_preview`, `render_contact_sheet`, and in live mode `prompt_wait` and `prompt_done`.
+
+### Prompts from the window
+
+Kinetra has no AI model of its own. In the AI Assistant panel, **Send to agent** puts your prompt in a queue inside the
+app. Tell your agent once "Watch Kinetra for my prompts: call prompt_wait in a loop and do what each one asks" and it
+picks them up, with the open artboard and selection as context. The panel shows only what happened: waiting, read by an
+agent, or reported done. Agents without MCP can use `kinetra prompt wait` and `kinetra prompt done <id>`.
 
 The live bridge listens on `127.0.0.1:47900` only, needs the bearer token the app writes to
 `~/.config/anima/bridge.token` (mode 600) on launch, and refuses any request that carries a browser `Origin`.
@@ -89,7 +99,7 @@ build the player (`npm run build -w @kinetra/player`) and load `packages/player/
 <anima-player src="owl-interactive.anima" state-machine="Owl"></anima-player>
 ```
 
-Attributes: `src`, `state-machine`, `animation`, `fit` (`contain` or `cover`), `paused`.
+Attributes: `src`, `artboard` (id or name), `state-machine`, `animation`, `fit` (`contain` or `cover`), `paused`.
 
 ## Examples
 
@@ -109,6 +119,12 @@ npx tsx examples/owl-interactive.ts   # adds hover and click states
 | `packages/player` | `<anima-player>` web component for any web page. |
 | `apps/desktop` | Tauri 2 app: React UI in the webview, Rust shell for files, video export and the agent bridge. |
 | `replica/` | Clean-room recon of Rive (public docs and the MIT runtime only) and the feature matrix. |
+
+## Releases
+
+`node scripts/version.mjs set 0.3.0` writes the version everywhere. Pushing a tag such as `v0.3.0` runs
+`.github/workflows/release.yml`: it builds installers for Linux, Windows and macOS into a draft release, and publishes
+`open-kinetra` to npm when the repository has an `NPM_TOKEN` secret. Installers are unsigned until certificates are added.
 
 ## Names kept for compatibility
 
