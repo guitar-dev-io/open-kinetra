@@ -46,7 +46,7 @@ export function Assistant() {
       </section>
       {setup && (
         <section className="setup">
-          <p>Works with any MCP client: Claude, Cursor, or your own. Add this server and keep the desktop app open.</p>
+          <p>Works with any MCP client: Claude, Cursor, Kiro, or your own. Add this server and keep the desktop app open.</p>
           <pre>{MCP_CONFIG}</pre>
           <button type="button" className="btn mini" onClick={() => copy(MCP_CONFIG, "Config copied")}>
             <Icon name="copy" size={13} /> Copy config

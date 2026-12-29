@@ -50,7 +50,7 @@ npx kinetra commands                          # every command with its descripti
 npx kinetra --help
 ```
 
-Commands: `new | inspect | run | batch | export | sheet | commands | guide | mcp`. The CLI bundle is committed at
+Commands: `new | inspect | run | batch | export | sheet | commands | guide | mcp | setup`. The CLI bundle is committed at
 `packages/headless/dist/anima.js`, so it works right after `npm install`; `npm run build` regenerates it.
 
 ## Agents (MCP)
@@ -62,6 +62,16 @@ claude mcp add kinetra -- node /path/to/open-kinetra/packages/headless/dist/anim
 # No window: in-memory document, render previews as images
 claude mcp add kinetra-headless -- node /path/to/open-kinetra/packages/headless/dist/anima.js mcp
 ```
+
+For [Kiro](https://kiro.dev) (IDE and CLI), run this in your project:
+
+```bash
+node /path/to/open-kinetra/packages/headless/dist/anima.js setup kiro
+```
+
+It adds the server to `.kiro/settings/mcp.json`, keeping the ones already there, and writes `.kiro/steering/kinetra.md`.
+Add `--live` to drive the open window, or `--global` to write to `~/.kiro` for every project. The config holds the
+absolute path of this checkout, so run it again if you move the folder.
 
 MCP tools: `anima_guide`, `command_list`, `command_run`, `command_batch`, `doc_inspect`, `doc_open`, `doc_import`,
 `export`, `render_preview`, `render_contact_sheet`.

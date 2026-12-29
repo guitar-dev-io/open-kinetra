@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ANIMA_VERSION, ATTRIBUTION, PRODUCT_NAME, createDocument, createEditor } from "@kinetra/core";
 import { z } from "zod";
@@ -7,6 +8,7 @@ import { GUIDE } from "./guide.js";
 import { exportTo, openAny, readDocument, writeDocument } from "./io.js";
 import { runStdio } from "./mcp.js";
 import { renderContactSheet } from "./render.js";
+import { setupKiro } from "./setup.js";
 
 const HELP = `${PRODUCT_NAME} ${ANIMA_VERSION}: 2D vector design and animation, for humans and AI agents
 
@@ -24,6 +26,8 @@ Usage ("anima" is an alias of "kinetra"):
   kinetra guide                                         primer for agents
   kinetra mcp [--live] [--port ${DEFAULT_BRIDGE_PORT}] [--token-file path] [--root dir]...
                                                           MCP server on stdio (headless, or --live to drive the open window)
+  kinetra setup kiro [--live] [--global] [--dir project]
+                                                          add Kinetra to Kiro: MCP server and steering file
   kinetra --version
 
 ${ATTRIBUTION}`;
@@ -68,6 +72,8 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       port: { type: "string" },
       "token-file": { type: "string" },
       root: { type: "string", multiple: true },
+      global: { type: "boolean" },
+      dir: { type: "string" },
     },
   });
   const open = (file: string) => {
@@ -130,6 +136,14 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     }
     case "guide":
       return print(GUIDE);
+    case "setup": {
+      if (rest[0] !== "kiro") fail(`setup: ${rest[0] ? `unknown agent "${rest[0]}"` : "missing agent"}. Use: kinetra setup kiro`);
+      try {
+        return print(setupKiro({ cli: fileURLToPath(import.meta.url), live: o.live, global: o.global, dir: o.dir }));
+      } catch (e) {
+        fail(`setup: ${(e as Error).message}`);
+      }
+    }
     case "mcp": {
       const backend = o.live ? new BridgeBackend(`http://127.0.0.1:${o.port ?? DEFAULT_BRIDGE_PORT}`, o["token-file"] ?? DEFAULT_TOKEN_FILE) : new LocalBackend();
       await runStdio({ backend, roots: o.root });

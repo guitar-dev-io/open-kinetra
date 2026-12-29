@@ -2985,7 +2985,7 @@ var require_compile = __commonJS({
       const schOrFunc = root.refs[ref];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve3.call(this, root, ref);
+      let _sch = resolve4.call(this, root, ref);
       if (_sch === void 0) {
         const schema = (_a3 = root.localRefs) === null || _a3 === void 0 ? void 0 : _a3[ref];
         const { schemaId } = this.opts;
@@ -3012,7 +3012,7 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s2) {
       return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
     }
-    function resolve3(root, ref) {
+    function resolve4(root, ref) {
       let sch;
       while (typeof (sch = this.refs[ref]) == "string")
         ref = sch;
@@ -3842,7 +3842,7 @@ var require_fast_uri = __commonJS({
       }
       return uri;
     }
-    function resolve3(baseURI, relativeURI, options) {
+    function resolve4(baseURI, relativeURI, options) {
       const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
       const {
         parsed: baseParsed,
@@ -4211,7 +4211,7 @@ var require_fast_uri = __commonJS({
     var fastUri = {
       SCHEMES,
       normalize,
-      resolve: resolve3,
+      resolve: resolve4,
       resolveComponent,
       equal,
       serialize,
@@ -7201,7 +7201,8 @@ var require_dist = __commonJS({
 });
 
 // src/cli.ts
-import { existsSync as existsSync2, readFileSync as readFileSync4, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync3, readFileSync as readFileSync5, writeFileSync as writeFileSync3 } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 // ../core/src/color.ts
@@ -14329,7 +14330,7 @@ var recursive = /* @__PURE__ */ new WeakMap();
 var NONE = 0;
 var ASSUMED = 1;
 var PROVEN = 2;
-function isRecursive(inst, stack, resolve3) {
+function isRecursive(inst, stack, resolve4) {
   const cached2 = recursive.get(inst);
   if (cached2 !== void 0)
     return cached2 ? PROVEN : NONE;
@@ -14339,7 +14340,7 @@ function isRecursive(inst, stack, resolve3) {
   let result = NONE;
   const check2 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve3);
+      const answer = isRecursive(child, stack, resolve4);
       if (answer > result)
         result = answer;
     }
@@ -14350,7 +14351,7 @@ function isRecursive(inst, stack, resolve3) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve3) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve4) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -14414,7 +14415,7 @@ function isRecursive(inst, stack, resolve3) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve3 ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve4 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -32198,9 +32199,9 @@ async function renderVideo(doc, out, opts = {}) {
   });
   let stderr = "";
   ff.stderr.on("data", (d) => stderr += d);
-  const done = new Promise((resolve3, reject) => {
+  const done = new Promise((resolve4, reject) => {
     ff.on("error", (e) => reject(new Error(`ffmpeg not available: ${e.message}`)));
-    ff.on("close", (code) => code === 0 ? resolve3() : reject(new Error(`ffmpeg failed (${code}): ${stderr.trim()}`)));
+    ff.on("close", (code) => code === 0 ? resolve4() : reject(new Error(`ffmpeg failed (${code}): ${stderr.trim()}`)));
   });
   const canvas = createCanvas(w, h);
   const ctx = canvas.getContext("2d");
@@ -39777,7 +39778,7 @@ var Protocol = class {
           return;
         }
         const pollInterval = task2.pollInterval ?? this._options?.defaultTaskPollInterval ?? 1e3;
-        await new Promise((resolve3) => setTimeout(resolve3, pollInterval));
+        await new Promise((resolve4) => setTimeout(resolve4, pollInterval));
         options?.signal?.throwIfAborted();
       }
     } catch (error62) {
@@ -39794,7 +39795,7 @@ var Protocol = class {
    */
   request(request, resultSchema, options) {
     const { relatedRequestId, resumptionToken, onresumptiontoken, task, relatedTask } = options ?? {};
-    return new Promise((resolve3, reject) => {
+    return new Promise((resolve4, reject) => {
       const earlyReject = (error62) => {
         reject(error62);
       };
@@ -39872,7 +39873,7 @@ var Protocol = class {
           if (!parseResult.success) {
             reject(parseResult.error);
           } else {
-            resolve3(parseResult.data);
+            resolve4(parseResult.data);
           }
         } catch (error62) {
           reject(error62);
@@ -40134,12 +40135,12 @@ var Protocol = class {
       }
     } catch {
     }
-    return new Promise((resolve3, reject) => {
+    return new Promise((resolve4, reject) => {
       if (signal.aborted) {
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
         return;
       }
-      const timeoutId = setTimeout(resolve3, interval);
+      const timeoutId = setTimeout(resolve4, interval);
       signal.addEventListener("abort", () => {
         clearTimeout(timeoutId);
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
@@ -41270,7 +41271,7 @@ var McpServer = class {
     let task = createTaskResult.task;
     const pollInterval = task.pollInterval ?? 5e3;
     while (task.status !== "completed" && task.status !== "failed" && task.status !== "cancelled") {
-      await new Promise((resolve3) => setTimeout(resolve3, pollInterval));
+      await new Promise((resolve4) => setTimeout(resolve4, pollInterval));
       const updatedTask = await extra.taskStore.getTask(taskId);
       if (!updatedTask) {
         throw new McpError(ErrorCode.InternalError, `Task ${taskId} not found during polling`);
@@ -41934,12 +41935,12 @@ var StdioServerTransport = class {
     this.onclose?.();
   }
   send(message) {
-    return new Promise((resolve3) => {
+    return new Promise((resolve4) => {
       const json2 = serializeMessage(message);
       if (this._stdout.write(json2)) {
-        resolve3();
+        resolve4();
       } else {
-        this._stdout.once("drain", resolve3);
+        this._stdout.once("drain", resolve4);
       }
     });
   }
@@ -42098,6 +42099,56 @@ async function runStdio(opts) {
   await server.connect(new StdioServerTransport());
 }
 
+// src/setup.ts
+import { existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync4, writeFileSync as writeFileSync2 } from "node:fs";
+import { homedir as homedir4 } from "node:os";
+import { dirname as dirname2, join as join3, resolve as resolve3, sep as sep2 } from "node:path";
+var steering = (cli) => `---
+inclusion: auto
+name: kinetra
+description: Create or edit vector graphics and animations with Kinetra. Use for .anima files, Lottie, animated logos, icons and motion.
+---
+
+# Kinetra
+
+Kinetra is a 2D vector design and animation editor driven by typed commands.
+
+- With the Kinetra MCP server: call \`anima_guide\` first, then \`doc_inspect\`. Group edits with \`command_batch\` so they are one undo step.
+- Without MCP, use the CLI: \`node "${cli}" guide\` prints the primer, \`commands --json\` lists every command, \`run\` and \`batch\` edit a file.
+- Check the motion with \`render_contact_sheet\` (CLI: \`sheet\`) before you call it done.
+- Do not edit \`.anima\` files by hand. Commands validate their input and name the field to fix.
+`;
+function setupKiro({ cli, live = false, global = false, dir = process.cwd(), home = homedir4() }) {
+  const project = resolve3(dir);
+  if (!global && !existsSync2(project)) throw new Error(`--dir: ${project} does not exist`);
+  const base = join3(global ? home : project, ".kiro");
+  const config2 = join3(base, "settings", "mcp.json");
+  const rules = join3(base, "steering", "kinetra.md");
+  let json2 = {};
+  if (existsSync2(config2)) {
+    try {
+      json2 = JSON.parse(readFileSync4(config2, "utf8"));
+    } catch (e) {
+      throw new Error(`${config2} is not valid JSON, fix it and run this again (${e.message})`);
+    }
+  }
+  const isObject2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  if (!isObject2(json2) || json2.mcpServers !== void 0 && !isObject2(json2.mcpServers)) throw new Error(`${config2}: mcpServers must be an object, fix it and run this again`);
+  const servers = json2.mcpServers ?? {};
+  const server = live ? "kinetra" : "kinetra-headless";
+  const outside = !global && project !== resolve3(home) && !project.startsWith(resolve3(home) + sep2);
+  const args = [cli, "mcp", ...live ? ["--live"] : [], ...outside ? ["--root", project] : []];
+  json2.mcpServers = { ...servers, [server]: { ...servers[server], command: "node", args } };
+  mkdirSync2(dirname2(config2), { recursive: true });
+  writeFileSync2(config2, JSON.stringify(json2, null, 2) + "\n");
+  const kept = existsSync2(rules);
+  if (!kept) {
+    mkdirSync2(dirname2(rules), { recursive: true });
+    writeFileSync2(rules, steering(cli));
+  }
+  return { server, config: config2, steering: rules, ...kept ? { note: "The steering file already existed and was left unchanged" } : {} };
+}
+
 // src/cli.ts
 var HELP = `${PRODUCT_NAME} ${ANIMA_VERSION}: 2D vector design and animation, for humans and AI agents
 
@@ -42115,6 +42166,8 @@ Usage ("anima" is an alias of "kinetra"):
   kinetra guide                                         primer for agents
   kinetra mcp [--live] [--port ${DEFAULT_BRIDGE_PORT}] [--token-file path] [--root dir]...
                                                           MCP server on stdio (headless, or --live to drive the open window)
+  kinetra setup kiro [--live] [--global] [--dir project]
+                                                          add Kinetra to Kiro: MCP server and steering file
   kinetra --version
 
 ${ATTRIBUTION}`;
@@ -42155,7 +42208,9 @@ async function main2(argv = process.argv.slice(2)) {
       live: { type: "boolean" },
       port: { type: "string" },
       "token-file": { type: "string" },
-      root: { type: "string", multiple: true }
+      root: { type: "string", multiple: true },
+      global: { type: "boolean" },
+      dir: { type: "string" }
     }
   });
   const open2 = (file2) => {
@@ -42173,7 +42228,7 @@ ${ATTRIBUTION}`);
   switch (cmd) {
     case "new": {
       const file2 = rest[0] ?? fail("new: missing <file.anima>");
-      if (existsSync2(file2)) fail(`${file2} already exists`);
+      if (existsSync3(file2)) fail(`${file2} already exists`);
       writeDocument(file2, createDocument({ name: file2.replace(/^.*\//, "").replace(/\.anima$/, ""), width: num2(o.width), height: num2(o.height), background: o.background, fps: num2(o.fps) }));
       return print({ created: file2 });
     }
@@ -42193,7 +42248,7 @@ ${ATTRIBUTION}`);
     case "batch": {
       const [file2, src] = rest;
       if (!file2 || !src) fail("batch: usage kinetra batch <file.anima> <steps.json | ->");
-      const raw = src === "-" ? readFileSync4(0, "utf8") : readFileSync4(src, "utf8");
+      const raw = src === "-" ? readFileSync5(0, "utf8") : readFileSync5(src, "utf8");
       const steps = external_exports.array(external_exports.object({ command: external_exports.string(), params: external_exports.unknown().optional() })).parse(parseJson(raw, "steps"));
       const ed = createEditor(readDocument(file2));
       const results = ed.batch(steps);
@@ -42208,7 +42263,7 @@ ${ATTRIBUTION}`);
     case "sheet": {
       const [file2, out] = rest;
       if (!file2 || !out) fail("sheet: usage kinetra sheet <file.anima> <out.png>");
-      writeFileSync2(out, await renderContactSheet(open2(file2), { frames: num2(o.frames), mode: o.keys ? "keys" : "even" }));
+      writeFileSync3(out, await renderContactSheet(open2(file2), { frames: num2(o.frames), mode: o.keys ? "keys" : "even" }));
       return print({ path: out });
     }
     case "commands": {
@@ -42218,6 +42273,14 @@ ${ATTRIBUTION}`);
     }
     case "guide":
       return print(GUIDE);
+    case "setup": {
+      if (rest[0] !== "kiro") fail(`setup: ${rest[0] ? `unknown agent "${rest[0]}"` : "missing agent"}. Use: kinetra setup kiro`);
+      try {
+        return print(setupKiro({ cli: fileURLToPath(import.meta.url), live: o.live, global: o.global, dir: o.dir }));
+      } catch (e) {
+        fail(`setup: ${e.message}`);
+      }
+    }
     case "mcp": {
       const backend = o.live ? new BridgeBackend(`http://127.0.0.1:${o.port ?? DEFAULT_BRIDGE_PORT}`, o["token-file"] ?? DEFAULT_TOKEN_FILE) : new LocalBackend();
       await runStdio({ backend, roots: o.root });
