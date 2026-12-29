@@ -58,7 +58,7 @@ export const ShadowPatch = z.union([
   z.strictObject({ color: ColorSchema.optional(), x: Num.optional(), y: Num.optional(), blur: Num.min(0).optional() }),
 ]);
 
-const ContourSchema = z.object({ points: z.array(PathPointSchema), closed: z.boolean().default(true) });
+export const ContourSchema = z.object({ points: z.array(PathPointSchema), closed: z.boolean().default(true) });
 
 /** Every editable node field. Fields that do not apply to the node type are rejected at run time. */
 export const NodePatch = z.strictObject({

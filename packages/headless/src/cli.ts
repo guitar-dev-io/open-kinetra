@@ -19,7 +19,7 @@ Usage ("anima" is an alias of "kinetra"):
   kinetra batch <file.anima> <steps.json | ->           run [{command, params}] as one step and save
   kinetra export <file.anima> <out> [--time s] [--scale n] [--fps n] [--from s] [--to s] [--loops n]
                                                           out: .json (Lottie) .html (interactive) .svg .png .mp4 .webm .mov .gif .anima
-  kinetra export <lottie.json> <out>                      Lottie files work as input for export, inspect and sheet
+  kinetra export <lottie.json> <out>                      Lottie files (.lottie too) work as input for export, inspect and sheet
   kinetra sheet <file.anima> <out.png> [--frames 8] [--keys]
                                                           contact sheet (--keys: sample around keyframes)
   kinetra commands [--filter text] [--json]

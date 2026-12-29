@@ -1,5 +1,5 @@
 import { isColor, lerpColor } from "./color.js";
-import type { PathPoint } from "./types.js";
+import type { Contour, PathPoint } from "./types.js";
 
 /** Read a dotted property path such as "transform.x" or "fill.stops.0.color". */
 export function getProp(obj: unknown, path: string): unknown {
@@ -61,6 +61,8 @@ function isPointList(v: unknown): v is PathPoint[] {
   return Array.isArray(v) && v.every((p) => p && typeof p === "object" && "x" in p && "outX" in p);
 }
 
+const isContourList = (v: unknown): v is Contour[] => Array.isArray(v) && v.length > 0 && v.every((c) => c && typeof c === "object" && isPointList((c as Contour).points));
+
 /**
  * Interpolate two keyframe values. Numbers and colours blend; point lists morph when they
  * have the same number of points; anything else (booleans, mismatched paths) holds `a`.
@@ -75,5 +77,6 @@ export function interpolate(a: unknown, b: unknown, t: number): unknown {
       return { x: l("x"), y: l("y"), inX: l("inX"), inY: l("inY"), outX: l("outX"), outY: l("outY") };
     });
   }
+  if (isContourList(a) && isContourList(b) && a.length === b.length) return a.map((c, i) => ({ closed: c.closed, points: interpolate(c.points, b[i]!.points, t) }));
   return t >= 1 ? b : a;
 }

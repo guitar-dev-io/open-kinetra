@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, resolve } from "node:path";
-import { createDocument, embedHtml, exportLottie, exportSvg, insertLottie, isLottie, migrateDocument, parseLottie, type AnimaDocument } from "@kinetra/core";
+import { createDocument, embedHtml, exportLottie, exportSvg, insertLottie, isDotLottie, isLottie, migrateDocument, parseLottie, readDotLottie, type AnimaDocument } from "@kinetra/core";
 
 declare const __PLAYER_JS__: string;
 import { renderPng, renderVideo } from "./render.js";
@@ -11,12 +11,18 @@ export function readDocument(path: string): AnimaDocument {
   return migrateDocument(doc);
 }
 
-/** An .anima file, or a Lottie .json converted to a new document. Read-only uses: export, inspect, sheet, doc_open. */
+/** An .anima file, or a Lottie .json / .lottie converted to a new document. Read-only uses: export, inspect, sheet, doc_open. */
 export function openAny(path: string, warnings: string[] = []): AnimaDocument {
-  const json: unknown = JSON.parse(readFileSync(path, "utf8"));
+  const bytes = readFileSync(path);
+  let json: unknown;
+  if (isDotLottie(bytes)) {
+    const r = readDotLottie(bytes);
+    json = r.json;
+    warnings.push(...r.warnings);
+  } else json = JSON.parse(bytes.toString("utf8"));
   if (!isLottie(json)) return readDocument(path);
   const l = parseLottie(json);
-  const doc = createDocument({ name: basename(path).replace(/\.json$/i, "") });
+  const doc = createDocument({ name: basename(path).replace(/\.(json|lottie)$/i, "") });
   insertLottie(doc, l);
   warnings.push(...l.warnings);
   return doc;

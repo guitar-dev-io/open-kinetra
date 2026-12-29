@@ -46,7 +46,7 @@ Animate the layers inside the main: every instance follows.
 
 Editing: node.copy / node.paste (fragments with animation), node.align, node.distribute,
 node.convertToPath, path.setPoint / insertPoint / deletePoint, import.svg {svg}, import.lottie {lottie} or the doc_import tool
-(.svg, Lottie .json, images). Lottie imports keep keyframes; read the returned warnings.
+(.svg, Lottie .json or .lottie, images). Lottie imports keep keyframes; read the returned warnings.
 
 Tips: render_contact_sheet with mode "keys" never misses short events. Use command_batch for many steps (one undo step, atomic). doc.inspect lists ids and bounds.
 Invalid params return a readable error naming the field; fix and retry.

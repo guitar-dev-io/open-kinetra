@@ -36,6 +36,11 @@ struct Video {
 // ---------- files ----------
 
 #[tauri::command]
+fn read_binary_file(path: String) -> Result<tauri::ipc::Response, String> {
+    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| format!("{path}: {e}"))
+}
+
+#[tauri::command]
 fn read_text_file(path: String) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))
 }
@@ -322,6 +327,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             read_text_file,
+            read_binary_file,
             write_text_file,
             write_binary_file,
             ffmpeg_path,

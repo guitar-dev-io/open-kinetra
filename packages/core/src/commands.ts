@@ -7,7 +7,7 @@ import { assertNoCycle } from "./instances.js";
 import { exportLottie } from "./lottie.js";
 import { ANIMATABLE_PROPS, getProp } from "./props.js";
 import { exportSvg } from "./render.js";
-import { ColorSchema, EaseSchema, NODE_TYPES, NodePatch, PaintInput, PaintLayerPatch, PaintLayerSchema, PathPointSchema } from "./schema.js";
+import { ColorSchema, ContourSchema, EaseSchema, NODE_TYPES, NodePatch, PaintInput, PaintLayerPatch, PaintLayerSchema, PathPointSchema } from "./schema.js";
 import type { AnimaDocument, AnimaNode, Animation, Ease, GroupNode, PaintLayer, Stroke, Track } from "./types.js";
 
 const Id = z.string().min(1);
@@ -24,6 +24,7 @@ function putKey(doc: AnimaDocument, anim: Animation, nodeId: string, prop: strin
   if (typeof current === "number" && typeof value !== "number") throw new Error(`"${prop}" needs a number`);
   if (typeof current === "string" && typeof value !== "string") throw new Error(`"${prop}" needs a colour string`);
   if (prop === "points" && node.type === "path") value = z.array(PathPointSchema).parse(value);
+  if (prop === "subpaths") value = z.array(ContourSchema).parse(value);
   let track = anim.tracks.find((t) => t.nodeId === nodeId && t.prop === prop);
   if (!track) {
     track = { nodeId, prop, keys: [] };

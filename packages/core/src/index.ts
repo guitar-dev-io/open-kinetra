@@ -38,3 +38,4 @@ export const ATTRIBUTION = "Based on RaveAnima by Dias Zhumagaliyev: https://dia
 export function createEditor(doc?: AnimaDocument): Editor {
   return new Editor([...coreCommands, ...editCommands, ...componentCommands, ...smCommands], doc);
 }
+export * from "./dotlottie.js";

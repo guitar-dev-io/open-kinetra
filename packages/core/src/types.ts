@@ -141,7 +141,7 @@ export interface PathNode extends NodeBase, Trimmable {
   type: "path";
   points: PathPoint[];
   closed: boolean;
-  /** Extra contours drawn as part of the same shape (holes, compound paths). Not morphed. */
+  /** Extra contours drawn as part of the same shape (holes, compound paths). They morph when keyed with the same structure. */
   subpaths: Contour[];
   fillRule: "nonzero" | "evenodd";
 }

@@ -4,7 +4,7 @@ import { getAnimation } from "./doc.js";
 import { flattenInstances } from "./instances.js";
 import { apply, localMatrix, multiply, nodeContours } from "./geometry.js";
 import { easeToCubic } from "./easing.js";
-import type { AnimaDocument, AnimaNode, Animation, Paint, PaintLayer, PathPoint, Track } from "./types.js";
+import type { AnimaDocument, AnimaNode, Animation, Contour, Paint, PaintLayer, PathPoint, Track } from "./types.js";
 
 /*
  * Anima -> Lottie (Bodymovin 5.x). Every root node becomes a shape layer; groups become nested
@@ -176,11 +176,34 @@ function trimItem(ctx: Ctx, node: AnimaNode): Json | null {
   };
 }
 
+/** A contour with its keyframes. Keys with another number of points cannot morph and keep the rest shape. */
+function shapeProp(ctx: Ctx, t: Track | undefined, pick: (value: unknown) => PathPoint[], rest: { points: PathPoint[]; closed: boolean }): Json {
+  if (!t) return { a: 0, k: shapeData(rest.points, rest.closed) };
+  return {
+    a: 1,
+    k: t.keys.map((key, i) => {
+      const pts = pick(key.value);
+      const k: Json = { t: r3(key.time * ctx.fps), s: [shapeData(pts.length === rest.points.length ? pts : rest.points, rest.closed)] };
+      if (i < t.keys.length - 1) {
+        const e = easeToCubic(key.ease);
+        if (!e) k.h = 1;
+        else {
+          k.o = { x: [e[0]], y: [e[1]] };
+          k.i = { x: [e[2]], y: [e[3]] };
+        }
+      }
+      return k;
+    }),
+  };
+}
+
 function geometryItems(ctx: Ctx, node: AnimaNode): Json[] {
   const main = geometryItem(ctx, node);
   if (!main) return [];
   if (node.type !== "path") return [main];
-  return [main, ...node.subpaths.filter((c) => c.points.length > 1).map((c, i) => ({ ty: "sh", nm: `Path ${i + 2}`, d: 1, ks: { a: 0, k: shapeData(c.points, c.closed) } }))];
+  const t = trackFor(ctx, node.id, "subpaths");
+  const keyed = t && t.keys.every((k) => (k.value as Contour[]).length === node.subpaths.length) ? t : undefined;
+  return [main, ...node.subpaths.flatMap((c, i) => (c.points.length > 1 ? [{ ty: "sh", nm: `Path ${i + 2}`, d: 1, ks: shapeProp(ctx, keyed, (v) => (v as Contour[])[i]!.points, c) }] : []))];
 }
 
 function geometryItem(ctx: Ctx, node: AnimaNode): Json | null {
@@ -209,25 +232,7 @@ function geometryItem(ctx: Ctx, node: AnimaNode): Json | null {
       };
     case "path": {
       if (node.points.length < 2) return null;
-      const t = trackFor(ctx, node.id, "points");
-      const ks: Json = t
-        ? {
-            a: 1,
-            k: t.keys.map((key, i) => {
-              const pts = key.value as PathPoint[];
-              const k: Json = { t: r3(key.time * ctx.fps), s: [shapeData(pts.length === node.points.length ? pts : node.points, node.closed)] };
-              if (i < t.keys.length - 1) {
-                const e = easeToCubic(key.ease);
-                if (!e) k.h = 1;
-                else {
-                  k.o = { x: [e[0]], y: [e[1]] };
-                  k.i = { x: [e[2]], y: [e[3]] };
-                }
-              }
-              return k;
-            }),
-          }
-        : { a: 0, k: shapeData(node.points, node.closed) };
+      const ks = shapeProp(ctx, trackFor(ctx, node.id, "points"), (v) => v as PathPoint[], node);
       return { ty: "sh", nm: "Path", d: 1, ks };
     }
     default:

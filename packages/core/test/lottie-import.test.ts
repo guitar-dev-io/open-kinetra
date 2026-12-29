@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createEditor, evaluate, exportLottie, nodeBounds, walkNodes, type AnimaDocument, type AnimaNode, type PathNode } from "../src/index.js";
+import { strToU8, zipSync } from "fflate";
+import { createEditor, evaluate, exportLottie, isDotLottie, nodeBounds, readDotLottie, walkNodes, type AnimaDocument, type AnimaNode, type PathNode } from "../src/index.js";
 
 const ks = (o: object = {}) => ({ o: { a: 0, k: 100 }, r: { a: 0, k: 0 }, p: { a: 0, k: [0, 0, 0] }, a: { a: 0, k: [0, 0, 0] }, s: { a: 0, k: [100, 100, 100] }, ...o });
 const LIN = { o: { x: [0], y: [0] }, i: { x: [1], y: [1] } };
@@ -148,5 +149,58 @@ describe("Lottie import", () => {
     expect(() => ed.execute("import.lottie", { lottie: "{oops" })).toThrow(/not valid JSON/);
     const loop = { id: "c", layers: [{ ty: 0, ind: 1, nm: "Loop", refId: "c", ip: 0, op: 60, st: 0, ks: ks() }] };
     expect(load(file(loop.layers, [loop])).r.warnings.join()).toMatch(/contains itself/);
+  });
+
+  it("follows time remapping: freeze, reverse and plain shifts", () => {
+    const comp = { id: "c", layers: [shape(1, [{ ty: "gr", nm: "Box", it: [rect(10), FILL, { ty: "tr", ...ks({ p: slide(0, 100, 0, 30) }) }] }])] };
+    const pre = (tm: object) => file([{ ty: 0, ind: 1, nm: "Pre", refId: "c", w: 200, h: 100, ip: 0, op: 60, st: 0, ks: ks(), tm }], [comp]);
+    const at = (tm: object) => {
+      const { ed, r } = load(pre(tm));
+      const id = Object.values(ed.doc.nodes).find((n) => n.type === "rect" && n.width === 10)!.id;
+      return { warnings: r.warnings, keys: Math.max(...ed.doc.animations[0]!.tracks.map((t) => t.keys.length)), x: (t: number) => { const b = nodeBounds(evaluate(ed.doc, t), id)!; return b.x + b.width / 2; } };
+    };
+    const back = at({ a: 1, k: [{ t: 0, s: [1], ...LIN }, { t: 30, s: [0] }] });
+    expect([0, 0.25, 0.5, 1, 1.9].map((t) => Math.round(back.x(t)))).toEqual([100, 75, 50, 0, 0]);
+    expect(back.warnings).toEqual([]);
+    expect(at({ a: 0, k: 0.4 }).x(1.5)).toBeCloseTo(40, 1);
+    const half = at({ a: 1, k: [{ t: 0, s: [0], ...LIN }, { t: 60, s: [1] }] });
+    expect(half.x(1)).toBeCloseTo(50, 3);
+    expect(half.keys).toBe(2);
+  });
+
+  it("keeps the motion of several masks, of mattes and of paths under one fill", () => {
+    const sq = (x: number) => ({ i: Array(4).fill([0, 0]), o: Array(4).fill([0, 0]), v: [[x, 0], [x + 10, 0], [x + 10, 10], [x, 10]], c: true });
+    const move = (a: number, b: number) => ({ a: 1, k: [{ t: 0, s: [sq(a)], ...LIN }, { t: 30, s: [sq(b)] }] });
+    const mask = (a: number, b: number) => ({ mode: "a", inv: false, pt: move(a, b), o: { a: 0, k: 100 }, x: { a: 0, k: 0 } });
+    const masked = load(file([shape(1, [rect(400), FILL], { hasMask: true, masksProperties: [mask(0, 100), mask(50, 90)] })]));
+    expect(masked.r.warnings).toEqual([]);
+    const m = Object.values(evaluate(masked.ed.doc, 0.5).nodes).find((n): n is PathNode => n.type === "path")!;
+    expect([m.points[0]!.x, m.subpaths[0]!.points[0]!.x]).toEqual([50, 70]);
+    expect(masked.ed.doc.animations[0]!.tracks.find((t) => t.prop === "subpaths")!.keys).toHaveLength(3);
+
+    const twoRects = [{ ty: "gr", it: [rect(10), FILL, { ty: "tr", ...ks({ p: slide(0, 100) }) }] }, { ty: "gr", it: [rect(10, 0, 40), FILL, { ty: "tr", ...ks() }] }];
+    const matte = load(file([shape(1, twoRects, { td: 1 }), shape(2, [rect(400), FILL], { tt: 1 })]));
+    expect(matte.r.warnings).toEqual([]);
+    const xs = (t: number) => (Object.values(evaluate(matte.ed.doc, t).nodes).find((n) => n.name === "Matte") as PathNode);
+    const left = (t: number) => [xs(t).points, ...xs(t).subpaths.map((c) => c.points)].map((p) => Math.min(...p.map((q) => q.x))).sort((a, b) => a - b);
+    expect(left(0.5)).toEqual([-5, 45]);
+
+    const shared = load(file([shape(1, [{ ty: "sh", ks: move(0, 100) }, { ty: "sh", ks: move(50, 60) }, FILL])]));
+    expect(Object.values(shared.ed.doc.nodes).filter((n) => n.type === "path")).toHaveLength(1);
+    const lot = JSON.stringify(exportLottie(shared.ed.doc));
+    const again = load(JSON.parse(lot));
+    const p = Object.values(evaluate(again.ed.doc, 0.5).nodes).find((n): n is PathNode => n.type === "path")!;
+    expect([p.points[0]!.x, p.subpaths[0]!.points[0]!.x].sort()).toEqual([50, 55]);
+  });
+
+  it("opens .lottie archives with embedded images", () => {
+    const json = file([{ ty: 2, ind: 1, nm: "Pic", refId: "i", ip: 0, op: 60, st: 0, ks: ks() }], [{ id: "i", w: 4, h: 4, u: "/images/", p: "a.png", e: 0 }]);
+    const zip = zipSync({ "manifest.json": strToU8(JSON.stringify({ animations: [{ id: "one" }, { id: "two" }] })), "animations/one.json": strToU8(JSON.stringify(json)), "animations/two.json": strToU8(JSON.stringify(json)), "images/a.png": new Uint8Array([1, 2, 3]) });
+    expect(isDotLottie(zip)).toBe(true);
+    const r = readDotLottie(zip);
+    expect(r.json.assets[0]).toMatchObject({ p: "data:image/png;base64,AQID", e: 1 });
+    expect(r.warnings[0]).toMatch(/2 animations \(one, two\)/);
+    expect(() => readDotLottie(zip, "three")).toThrow(/animation: "three".*one, two/);
+    expect(() => readDotLottie(new Uint8Array([80, 75, 3, 4, 0]))).toThrow(/Not a readable/);
   });
 });

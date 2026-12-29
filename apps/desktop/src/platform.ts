@@ -1,4 +1,4 @@
-import { embedHtml, exportLottie, exportSvg, renderDocument, evaluate, isLottie, parseLottie, planVideo, type AnimaDocument, type Ctx2D, type VideoSettings } from "@kinetra/core";
+import { embedHtml, exportLottie, exportSvg, renderDocument, evaluate, isLottie, parseLottie, planVideo, readDotLottie, type AnimaDocument, type Ctx2D, type VideoSettings } from "@kinetra/core";
 import playerJs from "../../../packages/player/dist/anima-player.iife.js?raw";
 import { serveAgent, setBridge, type BridgeParams } from "./agent";
 import { clearAutosave, editor, getUi, images, setUi, toast } from "./store";
@@ -24,19 +24,29 @@ export async function openDocument() {
   if (editor.dirty && !confirm("Discard unsaved changes?")) return;
   if (isDesktop) {
     const { invoke, dialog } = await tauri();
-    const path = await dialog.open({ filters: [{ name: "Kinetra or Lottie", extensions: ["anima", "json"] }] });
+    const path = await dialog.open({ filters: [{ name: "Kinetra or Lottie", extensions: ["anima", "json", "lottie"] }] });
     if (typeof path !== "string") return;
-    const text = await invoke<string>("read_text_file", { path });
-    loadText(text, path);
+    if (/\.lottie$/i.test(path)) return openLottieFile(new Uint8Array(await invoke<ArrayBuffer>("read_binary_file", { path })), path);
+    loadText(await invoke<string>("read_text_file", { path }), path);
   } else {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = ".anima,application/json";
+    input.accept = ".anima,.lottie,application/json";
     input.onchange = async () => {
       const f = input.files?.[0];
-      if (f) loadText(await f.text(), f.name);
+      if (f) /\.lottie$/i.test(f.name) ? openLottieFile(new Uint8Array(await f.arrayBuffer()), f.name) : loadText(await f.text(), f.name);
     };
     input.click();
+  }
+}
+
+function openLottieFile(bytes: Uint8Array, path: string) {
+  try {
+    const r = readDotLottie(bytes);
+    loadText(JSON.stringify(r.json), path);
+    if (r.warnings.length) toast(r.warnings[0]!);
+  } catch (e) {
+    toast(`Could not open: ${(e as Error).message}`, true);
   }
 }
 
@@ -46,7 +56,7 @@ function loadText(text: string, path: string) {
     if (isLottie(doc)) {
       // A Lottie opens as a new unsaved document, so saving never overwrites the original file.
       parseLottie(doc); // report a broken file before the current document is replaced
-      const name = baseName(path).replace(/\.json$/i, "");
+      const name = baseName(path).replace(/\.(json|lottie)$/i, "");
       editor.execute("doc.new", { name });
       importLottie(doc, name);
       setUi({ filePath: null, selectedKeys: [], savedAt: null });
@@ -230,19 +240,20 @@ export async function importFile(file: File, at?: { x: number; y: number }) {
     toast(`Placed ${file.name}`);
     return;
   }
+  if (/\.lottie$/i.test(file.name)) return importLottie(readDotLottie(new Uint8Array(await file.arrayBuffer())).json, file.name.replace(/\.lottie$/i, ""));
   if (file.name.toLowerCase().endsWith(".json")) {
     const json: unknown = JSON.parse(await file.text());
     if (!isLottie(json)) return toast(`${file.name} is not a Lottie animation`, true);
     return importLottie(json, file.name.replace(/\.json$/i, ""));
   }
   if (file.name.endsWith(".anima")) return loadText(await file.text(), file.name);
-  toast(`Can't import ${file.name}: use .svg, Lottie .json, .png, .jpg, .webp or .anima`, true);
+  toast(`Can't import ${file.name}: use .svg, Lottie .json or .lottie, .png, .jpg, .webp or .anima`, true);
 }
 
 export function pickAndImport() {
   const input = document.createElement("input");
   input.type = "file";
-  input.accept = ".svg,.json,image/*";
+  input.accept = ".svg,.json,.lottie,image/*";
   input.multiple = true;
   input.onchange = async () => {
     for (const f of Array.from(input.files ?? [])) {

@@ -1,10 +1,10 @@
 import { applyEase, EASE_PRESETS } from "./easing.js";
-import { sampleTrack } from "./animation.js";
+import { evaluate, sampleTrack } from "./animation.js";
 import { formatColor } from "./color.js";
-import { insertNode, makeNode, nextId } from "./doc.js";
-import { apply, localMatrix, multiply, nodeBounds, shapeContour, textLayout, type Mat } from "./geometry.js";
+import { insertNode, makeNode, nextId, walkNodes } from "./doc.js";
+import { apply, nodeBounds, nodeContours, textLayout, worldMatrix } from "./geometry.js";
 import { bakeKeys } from "./instances.js";
-import type { AnimaDocument, Animation, Contour, Ease, Keyframe, NodeType, Paint, PathPoint, ShapeNode, Stroke, TextNode, Track, Transform } from "./types.js";
+import type { AnimaDocument, Animation, Contour, Ease, Keyframe, NodeType, Paint, PathPoint, Stroke, TextNode, Track, Transform } from "./types.js";
 
 /*
  * Lottie (Bodymovin 5.x) -> Kinetra. Layers become groups, shapes become editable layers, keyframes keep their bezier
@@ -60,7 +60,7 @@ const arr = (v: unknown): any[] => (Array.isArray(v) ? v : v === undefined || v 
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
 
 export function parseLottie(input: Json): LottieImport {
-  if (!isLottie(input)) throw new Error("lottie: expected Lottie JSON with layers, w, h, fr, ip and op. For a .lottie archive, unzip it and use the .json inside");
+  if (!isLottie(input)) throw new Error("lottie: expected Lottie JSON with layers, w, h, fr, ip and op. A .lottie archive is opened as a file, or read with readDotLottie first");
   const fps = num(input.fr, 60) || 60;
   const ip = num(input.ip);
   const duration = Math.max(1 / fps, (num(input.op) - ip) / fps);
@@ -280,10 +280,9 @@ class Parser {
         const comp = this.assets.get(String(l.refId));
         if (!comp?.layers) return this.warn(name, `precomp "${l.refId}" is missing`), null;
         if (c.stack.includes(String(l.refId))) return this.warn(name, "precomp contains itself, skipped"), null;
-        if (l.tm) this.warn(name, "time remapping is not supported, the precomp plays at normal speed");
         const st = num(l.st), sr = num(l.sr, 1) || 1;
         const inner: Comp = { time: (f) => c.time(st + f * sr), w: num(l.w, c.w), h: num(l.h, c.h), stack: [...c.stack, String(l.refId)] };
-        kids = this.layers(arr(comp.layers), inner);
+        kids = l.tm ? this.remapped(arr(comp.layers), l, inner, c, name) : this.layers(arr(comp.layers), inner);
         break;
       }
       case 1:
@@ -326,6 +325,68 @@ class Parser {
     if (num(l.bm) !== 0) this.warn(name, "blend modes are not supported");
     if (l.ao === 1) this.warn(name, "auto-orient along the path is not supported");
     return simplify(g);
+  }
+
+  /** A precomp whose time is keyed: read it on its own clock, then sample it at the time each output frame shows. */
+  private remapped(list: Json[], l: Json, inner: Comp, c: Comp, name: string): Draft[] {
+    const D = this.duration;
+    const r = this.read(l.tm, c, name);
+    const keys = r.keys.map((k) => ({ time: k.time, value: num(first(k.s)), ease: k.ease(0) }));
+    // Players show the last frame, not the empty one after it, when the time reaches the end of the layer.
+    const end = num(l.op, Infinity) / this.fps, last = end - 1 / this.fps;
+    const at = (t: number) => {
+      const v = keys.length ? (sampleTrack(keys, t) as number) : num(first(r.value));
+      return Math.max(0, Math.abs(v - end) < 1e-6 ? last : v);
+    };
+    const n = Math.max(1, Math.round(D * this.fps));
+    const times = Array.from({ length: n + 1 }, (_, f) => at(Math.min(D, f / this.fps)));
+    const speed = (times[n]! - times[0]!) / D;
+    // Only shifted or stretched: the keyframes can stay as they are.
+    if (speed > 1e-6 && times.every((t, f) => Math.abs(t - times[0]! - Math.min(D, f / this.fps) * speed) < 1e-4)) return this.layers(list, { ...inner, time: (f) => (f / this.fps - times[0]!) / speed });
+    this.duration = Math.max(...times) + 1 / this.fps;
+    const kids = this.layers(list, { ...inner, time: (f) => f / this.fps });
+    this.duration = D;
+    const visit = (d: Draft) => {
+      for (const [path, track] of [...d.tracks]) {
+        d.tracks.delete(path);
+        this.track(d, path, this.baked(times.map((t) => sampleTrack(track, t))));
+      }
+      d.children.forEach(visit);
+    };
+    kids.forEach(visit);
+    return kids;
+  }
+
+  /** One value per output frame as keyframes, without the frames a straight line already gives. */
+  private baked(values: unknown[]): Keyframe[] {
+    if (!Array.isArray(values[0])) return bakeKeys(values, this.fps);
+    const flat = values.map(numbers);
+    const keep = [0];
+    for (let a = 0; a < values.length - 1; ) {
+      let b = a + 1;
+      // Lookahead is capped so long clips stay quick to import.
+      while (b + 1 < values.length && b - a < 60 && between(flat, a, b + 1)) b++;
+      keep.push(b);
+      a = b;
+    }
+    return keep.map((f) => ({ time: r4(f / this.fps), value: values[f], ease: "linear" as const }));
+  }
+
+  /** Several layers as the contours of one path, following their motion. */
+  private compound(parts: Draft[], name: string): Draft | null {
+    const doc = emptyDoc();
+    const anim: Animation = { id: "a", name: "", duration: this.duration, loop: "none", tracks: [] };
+    doc.animations.push(anim);
+    for (const p of parts) commit(doc, anim, p, null);
+    const rest = contoursOf(doc);
+    if (!rest.length) return null;
+    const d = this.draft("path", name, { points: rest[0]!.points, closed: rest[0]!.closed, subpaths: rest.slice(1), fillRule: "nonzero" });
+    if (!anim.tracks.length) return d;
+    const n = Math.max(1, Math.round(this.duration * this.fps));
+    const frames = Array.from({ length: n + 1 }, (_, f) => contoursOf(evaluate(doc, Math.min(this.duration, f / this.fps), "a")));
+    this.track(d, "points", this.baked(frames.map((f) => f[0]!.points)));
+    if (rest.length > 1) this.track(d, "subpaths", this.baked(frames.map((f) => f.slice(1))));
+    return d;
   }
 
   /** Precomps clip to their size; only add a mask when something reaches outside at rest or moves. */
@@ -371,26 +432,36 @@ class Parser {
   private masks(kids: Draft[], l: Json, c: Comp, name: string): Draft[] {
     const list = arr(l.masksProperties).filter((m) => m && m.mode !== "n");
     if (!list.length) return kids;
-    if (list.some((m) => m.o?.a || num(first(m.o?.k), 100) < 100 || moves(m.x))) this.warn(name, "mask opacity and expansion are ignored");
-    if (list.some((m) => !["a", "s", "i"].includes(m.mode))) this.warn(name, "lighten, darken and difference masks are treated as additive");
+    if (list.some((m) => moves(m.x))) this.warn(name, "mask expansion is ignored");
+    // Web players add difference masks too, so files look the same here as there.
+    if (list.length > 1 && list.some((m) => !["a", "s", "i"].includes(m.mode))) this.warn(name, "lighten, darken and difference masks are treated as additive");
     const cut = list.filter((m) => (m.mode === "s") !== !!m.inv);
     const both = list.filter((m) => m.mode === "i" && !m.inv);
     const add = list.filter((m) => !cut.includes(m) && !both.includes(m));
-    const shape = (m: Json) => this.path(m.pt, c, "Mask");
+    const shape = (m: Json) => {
+      const d = this.path(m.pt, c, "Mask");
+      this.bind(d, "opacity", m.o, c, name, 0, (v) => clamp01(v / 100), 100);
+      return d;
+    };
+    // A clip is all or nothing: masks switched off by their opacity leave its outline, the rest count as solid.
+    const outline = (ms: Json[]): Draft => {
+      const parts = ms.map(shape);
+      const seen = parts.flatMap((p) => [p.props.opacity as number, ...(p.tracks.get("opacity") ?? []).map((k) => k.value as number)]);
+      if (seen.some((o) => o > 0 && o < 1)) this.warn(name, "see-through masks are treated as solid");
+      const d = parts.length > 1 || seen.some((o) => o <= 0) ? this.compound(parts, "Mask")! : parts[0]!;
+      d.props.opacity = 1;
+      return d;
+    };
     const solid = l.ty === 1 && kids.length === 1 ? kids[0]! : null;
     if (solid && add.length) {
       // A masked solid is how After Effects draws shapes: fill the masks instead, each keeps its own motion.
       kids = add.map((m) => Object.assign(shape(m), { name: String(m.nm ?? name) }));
       for (const k of kids) Object.assign(k.props, { fill: { ...solid.props.fill }, stroke: null, closed: true });
     } else if (add.length) {
-      const parts = add.map(shape);
-      parts.sort((a, b) => b.tracks.size - a.tracks.size);
-      if (parts.slice(1).some((p) => p.tracks.size)) this.warn(name, "only one mask of several keeps its animation");
-      parts[0]!.props.subpaths = parts.slice(1).flatMap(outlines);
-      kids = [this.clip(name, parts[0]!, kids)];
+      kids = [this.clip(name, outline(add), kids)];
     }
-    for (const m of both) kids = [this.clip(name, shape(m), kids)];
-    for (const m of cut) kids = [this.clip(name, this.inverse(shape(m)), kids)];
+    for (const m of both) kids = [this.clip(name, outline([m]), kids)];
+    for (const m of cut) kids = [this.clip(name, this.inverse(outline([m])), kids)];
     return kids;
   }
 
@@ -403,12 +474,15 @@ class Parser {
 
   private inverse(d: Draft): Draft {
     const B = 1e5, corner = (x: number, y: number): PathPoint => ({ x, y, inX: 0, inY: 0, outX: 0, outY: 0 });
-    d.props.subpaths = [...(d.props.subpaths ?? []), { closed: true, points: [corner(-B, -B), corner(B, -B), corner(B, B), corner(-B, B)] }];
+    const frame: Contour = { closed: true, points: [corner(-B, -B), corner(B, -B), corner(B, B), corner(-B, B)] };
+    d.props.subpaths = [...(d.props.subpaths ?? []), frame];
+    const keys = d.tracks.get("subpaths");
+    if (keys) d.tracks.set("subpaths", keys.map((k) => ({ ...k, value: [...(k.value as Contour[]), frame] })));
     d.props.fillRule = "evenodd";
     return d;
   }
 
-  /** Track mattes clip to the outline of the matte layer. A single shape keeps its motion, anything else its first frame. */
+  /** Track mattes clip to the outline of the matte layer. A single shape keeps its keyframes, anything else is traced frame by frame. */
   private matte(d: Draft, l: Json, src: Json | undefined, c: Comp, byInd: Map<unknown, Json>): Draft {
     const name = String(l.nm ?? "Layer");
     if (!src) return d;
@@ -419,10 +493,8 @@ class Parser {
     const whole = this.parents(m, src, c, byInd);
     const single = SHAPES.has(whole.type) && !whole.tracks.has("trimEnd") && !whole.tracks.has("trimStart");
     if (single && !(invert && whole.type !== "path")) return this.clip(d.name, invert ? this.inverse(whole) : whole, [d]);
-    const contours = outlines(whole);
-    if (!contours.length) return this.warn(name, "its matte has no shapes and was ignored"), d;
-    if (hasTracks(whole)) this.warn(name, "its matte is animated, the import keeps the first frame of the matte");
-    const path = this.draft("path", "Matte", { points: contours[0]!.points, closed: true, subpaths: contours.slice(1), fillRule: "nonzero" });
+    const path = this.compound([whole], "Matte");
+    if (!path) return this.warn(name, "its matte has no shapes and was ignored"), d;
     return this.clip(d.name, invert ? this.inverse(path) : path, [d]);
   }
 
@@ -572,15 +644,15 @@ class Parser {
     // The first contour can morph; the others are static.
     const order = [...parts].sort((a, b) => Number(b.type === "path" && b.tracks.size > 0) - Number(a.type === "path" && a.tracks.size > 0));
     if (order.slice(1).some((d) => d.tracks.size > 0) || (order[0]!.tracks.size > 0 && order[0]!.type !== "path")) {
-      this.warn(name, "several animated paths share one fill, they are imported as separate layers and holes may fill in");
-      return parts.reverse();
+      const d = this.compound(parts, name);
+      return d ? [d] : [];
     }
-    const head = order[0]!;
-    const all = order.flatMap(outlines);
-    if (!all.length) return [];
-    const d = this.draft("path", name, { points: all[0]!.points, closed: all[0]!.closed, subpaths: all.slice(1), fillRule: "nonzero" });
-    if (head.tracks.has("points")) d.tracks.set("points", head.tracks.get("points")!);
-    return [d];
+    // One of them morphs around still ones: its keyframes can stay.
+    const keys = order[0]!.tracks.get("points");
+    order[0]!.tracks.clear();
+    const d = this.compound(order, name);
+    if (d && keys) d.tracks.set("points", keys);
+    return d ? [d] : [];
   }
 
   /** Paints over one shape, bottom to top: the first fill and stroke are the base ones, the rest go on top. */
@@ -718,7 +790,6 @@ function set(o: any, path: string, value: unknown) {
 
 const REST: Transform = { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, originX: 0, originY: 0 };
 const still = (d: Draft) => Object.entries(REST).every(([k, v]) => Math.abs((d.props.transform[k as keyof Transform] ?? v) - v) < 1e-6) && (d.props.opacity ?? 1) === 1 && ![...d.tracks.keys()].some((k) => k.startsWith("transform.") || k === "opacity" || k === "visible");
-const hasTracks = (d: Draft): boolean => d.tracks.size > 0 || d.children.some(hasTracks);
 
 /** Drop wrappers that do nothing: a group around one layer when only one of them has a transform. */
 function simplify(g: Draft): Draft {
@@ -736,24 +807,36 @@ function simplify(g: Draft): Draft {
   return c;
 }
 
-/** Contours of every shape under a draft, in its parent's space, at rest. */
-function outlines(d: Draft): Contour[] {
+const numbers = (v: unknown): number[] => (typeof v === "number" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(numbers) : []);
+/** Every frame from a to b lies within a twentieth of a pixel of the straight line between them. */
+function between(flat: number[][], a: number, b: number): boolean {
+  const A = flat[a]!, B = flat[b]!;
+  if (A.length !== B.length) return false;
+  for (let f = a + 1; f < b; f++) {
+    const V = flat[f]!, t = (f - a) / (b - a);
+    if (V.length !== A.length) return false;
+    for (let i = 0; i < V.length; i++) if (Math.abs(V[i]! - A[i]! - (B[i]! - A[i]!) * t) > 0.05) return false;
+  }
+  return true;
+}
+
+/** Contours of every shape in a document, in document space. Hidden ones shrink to nothing, so the list keeps its shape over time. */
+function contoursOf(doc: AnimaDocument): Contour[] {
   const out: Contour[] = [];
-  const visit = (n: Draft, m: Mat) => {
-    const w = multiply(m, localMatrix({ ...REST, ...n.props.transform }));
-    if (n.type === "group") return n.children.forEach((k) => visit(k, w));
-    if (n.type === "text" || n.type === "image") return;
-    const main = shapeContour({ ...(n.props as object), type: n.type } as ShapeNode);
-    for (const c of [main, ...((n.props.subpaths as Contour[] | undefined) ?? [])])
+  const hidden = new Set<string>();
+  walkNodes(doc, (n) => {
+    if (!n.visible || n.opacity <= 0 || (n.parent && hidden.has(n.parent))) hidden.add(n.id);
+    if (n.type === "group" || n.type === "instance" || n.type === "text" || n.type === "image") return;
+    const w = worldMatrix(doc, n.id), s = hidden.has(n.id) ? 0 : 1;
+    for (const c of nodeContours(n))
       out.push({
         closed: c.closed,
         points: c.points.map((p) => {
           const q = apply(w, p.x, p.y);
-          return { x: r4(q.x), y: r4(q.y), inX: r4(w[0] * p.inX + w[2] * p.inY), inY: r4(w[1] * p.inX + w[3] * p.inY), outX: r4(w[0] * p.outX + w[2] * p.outY), outY: r4(w[1] * p.outX + w[3] * p.outY) };
+          return { x: r4(q.x * s), y: r4(q.y * s), inX: r4((w[0] * p.inX + w[2] * p.inY) * s), inY: r4((w[1] * p.inX + w[3] * p.inY) * s), outX: r4((w[0] * p.outX + w[2] * p.outY) * s), outY: r4((w[1] * p.outX + w[3] * p.outY) * s) };
         }),
       });
-  };
-  visit(d, [1, 0, 0, 1, 0, 0]);
+  });
   return out;
 }
 
