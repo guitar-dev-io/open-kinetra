@@ -266,18 +266,31 @@ export interface StateMachine {
   listeners: SmListener[];
 }
 
-export interface AnimaDocument {
-  format: "anima";
-  version: 1;
-  name: string;
+/** Everything that belongs to one artboard. */
+export interface ArtboardContent {
   width: number;
   height: number;
   background: Color;
-  fps: number;
-  seq: number; // id counter: ids are short and stable ("n1", "a1") for agents
   nodes: Record<string, AnimaNode>;
   root: string[]; // bottom -> top
   animations: Animation[];
   activeAnimation: string | null;
   stateMachines: StateMachine[];
+}
+
+export interface Artboard {
+  id: string;
+  name: string;
+  /** null for the open artboard: its content is in the document itself. See artboards.ts. */
+  content: ArtboardContent | null;
+}
+
+export interface AnimaDocument extends ArtboardContent {
+  format: "anima";
+  version: 1;
+  name: string;
+  fps: number;
+  seq: number; // id counter: ids are short and stable ("n1", "a1") for agents
+  /** Empty until the file gets a second artboard. */
+  artboards: Artboard[];
 }

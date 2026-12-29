@@ -39,6 +39,11 @@ component.create {ids} makes a reusable main; component.place {component, x, y, 
 component.list shows layer ids; component.detach / component.release turn them back into groups.
 Animate the layers inside the main: every instance follows.
 
+## Artboards
+A file can hold several (doc.inspect lists them when there is more than one). Commands edit the open one:
+artboard.add {name,width,height}, artboard.select {id}, artboard.duplicate, artboard.update, artboard.delete. Artboards share nothing;
+move layers across with node.copy, artboard.select, node.paste. Renders and exports take artboard (id or name).
+
 ## Workflow
 1. doc.new {width,height,background} (or doc_open)
 2. command_batch with node.add steps (each returns {id}); ids are short: n1, n2...

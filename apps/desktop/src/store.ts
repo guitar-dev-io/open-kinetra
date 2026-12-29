@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { clone, createEditor, evaluate, getProp, setProp, loadImages, resolveInstances, setTextMeasurer, StateMachineRuntime, type AnimaDocument, type NodePatchInput } from "@kinetra/core";
+import { openArtboardOf, clone, createEditor, evaluate, getProp, setProp, loadImages, resolveInstances, setTextMeasurer, StateMachineRuntime, type AnimaDocument, type NodePatchInput } from "@kinetra/core";
 
 export type Tool = "select" | "rect" | "ellipse" | "polygon" | "star" | "pen" | "text" | "hand" | "zoom";
 export type Mode = "design" | "animate";
@@ -109,8 +109,16 @@ const subscribe = (l: () => void) => {
   return () => void listeners.delete(l);
 };
 const VIEW_KEYS = new Set(["zoom", "panX", "panY"]);
+let artboard = "b0";
 editor.subscribe(() => {
   syncImages();
+  // Commands, undo and agents can all open another artboard: drop what pointed into the previous one.
+  const open = openArtboardOf(editor.doc).id;
+  if (open !== artboard) {
+    artboard = open;
+    smRuntime = null;
+    ui = { ...ui, selectedKeys: [], editPath: null, renaming: null, smPreview: false, activeSm: null };
+  }
   if (ui.editPath && editor.doc.nodes[ui.editPath]?.type !== "path") ui = { ...ui, editPath: null };
   bump();
 });

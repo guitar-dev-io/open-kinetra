@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { ATTRIBUTION, type AnimaNode } from "@kinetra/core";
+import { openArtboardOf, ATTRIBUTION, type AnimaNode } from "@kinetra/core";
 import { currentValue, editor, editProp, getUi, run, setUi, useStore } from "../store";
 import { Icon, type IconName } from "../icons";
 import { IconButton, Tabs } from "../ui/controls";
@@ -310,6 +310,13 @@ function DocProperties() {
             <CommitInput label="Document name" value={doc.name} onCommit={(v) => v.trim() && set({ name: v.trim() })} />
           </div>
         </Prop>
+        {doc.artboards.length > 1 && (
+          <Prop label="Artboard">
+            <div className="field">
+              <CommitInput label="Artboard name" value={openArtboardOf(doc).name} onCommit={(v) => v.trim() && run("artboard.update", { name: v.trim() })} />
+            </div>
+          </Prop>
+        )}
         <Prop label="Size">
           {num("W", "width", "Artboard width")}
           {num("H", "height", "Artboard height")}

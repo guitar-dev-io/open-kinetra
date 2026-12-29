@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, resolve } from "node:path";
-import { createDocument, embedHtml, exportLottie, exportSvg, insertLottie, isDotLottie, isLottie, migrateDocument, parseLottie, readDotLottie, type AnimaDocument } from "@kinetra/core";
+import { withArtboard, createDocument, embedHtml, exportLottie, exportSvg, insertLottie, isDotLottie, isLottie, migrateDocument, parseLottie, readDotLottie, type AnimaDocument } from "@kinetra/core";
 
 declare const __PLAYER_JS__: string;
 import { renderPng, renderVideo } from "./render.js";
@@ -45,6 +45,8 @@ export function formatFromPath(path: string): ExportFormat {
 export interface ExportOptions {
   time?: number;
   animation?: string;
+  /** Artboard to export (id or name), default the open one. */
+  artboard?: string;
   scale?: number;
   fps?: number;
   /** Part of the clip for video formats, seconds. */
@@ -54,8 +56,9 @@ export interface ExportOptions {
 }
 
 /** Write the document in the format implied by the file extension. */
-export async function exportTo(doc: AnimaDocument, path: string, opts: ExportOptions = {}): Promise<{ path: string; format: ExportFormat; bytes?: number; frames?: number; fps?: number }> {
+export async function exportTo(file: AnimaDocument, path: string, opts: ExportOptions = {}): Promise<{ path: string; format: ExportFormat; bytes?: number; frames?: number; fps?: number }> {
   const format = formatFromPath(path);
+  const doc = withArtboard(file, opts.artboard);
   mkdirSync(dirname(resolve(path)), { recursive: true });
   const write = (data: string | Buffer) => {
     writeFileSync(path, data);
@@ -63,14 +66,14 @@ export async function exportTo(doc: AnimaDocument, path: string, opts: ExportOpt
   };
   switch (format) {
     case "anima":
-      writeDocument(path, doc);
+      writeDocument(path, file);
       return { path, format };
     case "lottie":
       return write(JSON.stringify(exportLottie(doc, opts.animation)));
     case "svg":
       return write(exportSvg(doc, opts.time ?? 0, opts.animation));
     case "html":
-      return write(embedHtml(doc, __PLAYER_JS__));
+      return write(embedHtml(file, __PLAYER_JS__, { artboard: opts.artboard }));
     case "png":
       return write(await renderPng(doc, { time: opts.time, animation: opts.animation, scale: opts.scale }));
     default: {

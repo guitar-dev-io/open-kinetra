@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { ANIMA_VERSION, ATTRIBUTION, PRODUCT_NAME, createDocument, createEditor } from "@kinetra/core";
+import { withArtboard, ANIMA_VERSION, ATTRIBUTION, PRODUCT_NAME, createDocument, createEditor } from "@kinetra/core";
 import { z } from "zod";
 import { BridgeBackend, DEFAULT_BRIDGE_PORT, DEFAULT_TOKEN_FILE, LocalBackend } from "./backend.js";
 import { GUIDE } from "./guide.js";
@@ -17,10 +17,10 @@ Usage ("anima" is an alias of "kinetra"):
   kinetra inspect <file.anima>
   kinetra run <file.anima> <command> [json-params]      run one command and save the file
   kinetra batch <file.anima> <steps.json | ->           run [{command, params}] as one step and save
-  kinetra export <file.anima> <out> [--time s] [--scale n] [--fps n] [--from s] [--to s] [--loops n]
+  kinetra export <file.anima> <out> [--time s] [--scale n] [--fps n] [--from s] [--to s] [--loops n] [--artboard name]
                                                           out: .json (Lottie) .html (interactive) .svg .png .mp4 .webm .mov .gif .anima
   kinetra export <lottie.json> <out>                      Lottie files (.lottie too) work as input for export, inspect and sheet
-  kinetra sheet <file.anima> <out.png> [--frames 8] [--keys]
+  kinetra sheet <file.anima> <out.png> [--frames 8] [--keys] [--artboard name]
                                                           contact sheet (--keys: sample around keyframes)
   kinetra commands [--filter text] [--json]
   kinetra guide                                         primer for agents
@@ -79,6 +79,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       global: { type: "boolean" },
       dir: { type: "string" },
       seconds: { type: "string" },
+      artboard: { type: "string" },
     },
   });
   const open = (file: string) => {
@@ -126,12 +127,12 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     case "export": {
       const [file, out] = rest;
       if (!file || !out) fail("export: usage kinetra export <file.anima> <out>");
-      return print(await exportTo(open(file), out, { time: num(o.time), scale: num(o.scale), fps: num(o.fps), from: num(o.from), to: num(o.to), loops: num(o.loops) }));
+      return print(await exportTo(open(file), out, { artboard: o.artboard, time: num(o.time), scale: num(o.scale), fps: num(o.fps), from: num(o.from), to: num(o.to), loops: num(o.loops) }));
     }
     case "sheet": {
       const [file, out] = rest;
       if (!file || !out) fail("sheet: usage kinetra sheet <file.anima> <out.png>");
-      writeFileSync(out, await renderContactSheet(open(file), { frames: num(o.frames), mode: o.keys ? "keys" : "even" }));
+      writeFileSync(out, await renderContactSheet(withArtboard(open(file), o.artboard), { frames: num(o.frames), mode: o.keys ? "keys" : "even" }));
       return print({ path: out });
     }
     case "commands": {

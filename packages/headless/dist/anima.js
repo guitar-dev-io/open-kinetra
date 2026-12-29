@@ -44,7 +44,7 @@ var require_code = __commonJS({
     };
     exports._CodeOrName = _CodeOrName;
     exports.IDENTIFIER = /^[a-z$_][a-z$_0-9]*$/i;
-    var Name = class extends _CodeOrName {
+    var Name2 = class extends _CodeOrName {
       constructor(s) {
         super();
         if (!exports.IDENTIFIER.test(s))
@@ -61,7 +61,7 @@ var require_code = __commonJS({
         return { [this.str]: 1 };
       }
     };
-    exports.Name = Name;
+    exports.Name = Name2;
     var _Code = class extends _CodeOrName {
       constructor(code) {
         super();
@@ -83,7 +83,7 @@ var require_code = __commonJS({
       get names() {
         var _a4;
         return (_a4 = this._names) !== null && _a4 !== void 0 ? _a4 : this._names = this._items.reduce((names, c) => {
-          if (c instanceof Name)
+          if (c instanceof Name2)
             names[c.str] = (names[c.str] || 0) + 1;
           return names;
         }, {});
@@ -117,7 +117,7 @@ var require_code = __commonJS({
     function addCodeArg(code, arg) {
       if (arg instanceof _Code)
         code.push(...arg._items);
-      else if (arg instanceof Name)
+      else if (arg instanceof Name2)
         code.push(arg);
       else
         code.push(interpolate2(arg));
@@ -143,7 +143,7 @@ var require_code = __commonJS({
       if (a === '""')
         return b;
       if (typeof a == "string") {
-        if (b instanceof Name || a[a.length - 1] !== '"')
+        if (b instanceof Name2 || a[a.length - 1] !== '"')
           return;
         if (typeof b != "string")
           return `${a.slice(0, -1)}${b}"`;
@@ -151,7 +151,7 @@ var require_code = __commonJS({
           return a.slice(0, -1) + b.slice(1);
         return;
       }
-      if (typeof b == "string" && b[0] === '"' && !(a instanceof Name))
+      if (typeof b == "string" && b[0] === '"' && !(a instanceof Name2))
         return `"${a}${b.slice(1)}`;
       return;
     }
@@ -7599,7 +7599,8 @@ function createDocument(opts = {}) {
     root: [],
     animations: [],
     activeAnimation: null,
-    stateMachines: []
+    stateMachines: [],
+    artboards: []
   };
 }
 function defaultTransform(t = {}) {
@@ -7647,17 +7648,25 @@ function makeNode(doc, type, props = {}) {
   return { ...base, type, ...structuredClone(TYPE_DEFAULTS[type]), ...rest, ...stroke ? { stroke: defaultStroke(stroke) } : {}, id };
 }
 function migrateDocument(doc) {
+  doc.artboards ??= [];
+  migrateContent(doc);
+  for (const b of doc.artboards) if (b.content) migrateContent(b.content);
+  return doc;
+}
+function migrateContent(doc) {
   doc.stateMachines ??= [];
   for (const n of Object.values(doc.nodes)) {
     const rec = n;
     for (const [k, v] of Object.entries({ ...BASE_DEFAULTS, ...TYPE_DEFAULTS[n.type] })) if (!(k in rec)) rec[k] = structuredClone(v);
     if (n.stroke) n.stroke = { ...n.stroke, dash: n.stroke.dash ?? [], dashOffset: n.stroke.dashOffset ?? 0 };
   }
-  return doc;
 }
 function getNode(doc, id) {
   const n = doc.nodes[id];
-  if (!n) throw new Error(`Node "${id}" not found`);
+  if (!n) {
+    const b = (doc.artboards ?? []).find((x2) => x2.content && id in x2.content.nodes);
+    throw new Error(b ? `Node "${id}" is on artboard "${b.name}", which is not open. Run artboard.select {"id":"${b.id}"} first` : `Node "${id}" not found`);
+  }
   return n;
 }
 function siblingsOf(doc, node2) {
@@ -9096,9 +9105,9 @@ var Parser = class {
         const reach = (i2) => geo.filter((g) => g.i < i2);
         const paths = reach(p.i);
         if (!paths.length) continue;
-        const open2 = paths.some((g) => g.x.ty === "sh" && !this.contour(this.read(g.x.ks, c, name).value).closed);
+        const open3 = paths.some((g) => g.x.ty === "sh" && !this.contour(this.read(g.x.ks, c, name).value).closed);
         const over = [p.x];
-        for (let q = stack[k + 1]; q && over.length < 16 && reach(q.i).length === paths.length && !(open2 && isFill(q.x) !== isFill(p.x)) && !(isFill(q.x) && over.some((x2) => isFill(x2) && x2.r !== q.x.r)); q = stack[k + 1]) {
+        for (let q = stack[k + 1]; q && over.length < 16 && reach(q.i).length === paths.length && !(open3 && isFill(q.x) !== isFill(p.x)) && !(isFill(q.x) && over.some((x2) => isFill(x2) && x2.r !== q.x.r)); q = stack[k + 1]) {
           over.push(q.x);
           k++;
         }
@@ -29316,6 +29325,95 @@ var Editor = class {
   }
 };
 
+// ../core/src/artboards.ts
+var KEYS = ["width", "height", "background", "nodes", "root", "animations", "activeAnimation", "stateMachines"];
+var FIRST = { id: "b0", name: "Artboard 1" };
+var contentOf = (d) => Object.fromEntries(KEYS.map((k) => [k, d[k]]));
+function emptyContent(p = {}) {
+  return { width: p.width ?? 1080, height: p.height ?? 1080, background: p.background ?? "#ffffff", nodes: {}, root: [], animations: [], activeAnimation: null, stateMachines: [] };
+}
+function artboardsOf(doc) {
+  return doc.artboards.length ? doc.artboards : [{ ...FIRST, content: null }];
+}
+var openArtboardOf = (doc) => artboardsOf(doc).find((b) => !b.content);
+function findArtboard(doc, ref) {
+  const all = artboardsOf(doc);
+  const hit = all.find((b) => b.id === ref) ?? all.find((b) => b.name === ref);
+  if (!hit) throw new Error(`artboard: no artboard "${ref}". Available: ${all.map((b) => `${b.id} "${b.name}"`).join(", ")}`);
+  return hit;
+}
+function artboardSummary(doc) {
+  return artboardsOf(doc).map((b) => {
+    const c = b.content ?? doc;
+    return { id: b.id, name: b.name, width: c.width, height: c.height, layers: Object.keys(c.nodes).length, animations: c.animations.length, open: !b.content };
+  });
+}
+function withArtboard(doc, ref) {
+  if (ref === void 0) return doc;
+  const to = findArtboard(doc, ref);
+  if (!to.content) return doc;
+  return { ...doc, ...to.content, artboards: doc.artboards.map((b) => b === to ? { ...b, content: null } : b.content ? b : { ...b, content: contentOf(doc) }) };
+}
+function switchArtboard(doc, ref) {
+  Object.assign(doc, withArtboard(doc, ref));
+}
+function addArtboard(doc, name, content, index) {
+  if (!doc.artboards.length) doc.artboards = [{ ...FIRST, content: null }];
+  const taken = new Set(doc.artboards.map((b3) => b3.name));
+  let n = doc.artboards.length + 1;
+  while (taken.has(`Artboard ${n}`)) n++;
+  const b = { id: nextId(doc, "b"), name: name ?? `Artboard ${n}`, content };
+  doc.artboards.splice(index ?? doc.artboards.length, 0, b);
+  return b;
+}
+function removeArtboard(doc, ref) {
+  const b = findArtboard(doc, ref);
+  const all = artboardsOf(doc);
+  if (all.length < 2) throw new Error("id: a document needs at least one artboard. Add another one first");
+  if (!b.content) switchArtboard(doc, (all[all.indexOf(b) + 1] ?? all[all.indexOf(b) - 1]).id);
+  doc.artboards = doc.artboards.filter((x2) => x2.id !== b.id);
+  return b;
+}
+function copyContent(doc, src) {
+  const c = structuredClone(contentOf(src));
+  const ids = /* @__PURE__ */ new Map();
+  const fresh = (id, prefix) => {
+    const to2 = nextId(doc, prefix);
+    ids.set(id, to2);
+    return to2;
+  };
+  const to = (id) => ids.get(id) ?? id;
+  for (const id of Object.keys(c.nodes)) fresh(id, "n");
+  for (const a of c.animations) a.id = fresh(a.id, "a");
+  c.nodes = Object.fromEntries(
+    Object.values(c.nodes).map((n) => {
+      n.id = to(n.id);
+      if (n.parent) n.parent = to(n.parent);
+      if (n.type === "group") n.children = n.children.map(to);
+      if (n.type === "instance") {
+        n.source = to(n.source);
+        if (n.animation) n.animation = to(n.animation);
+        n.overrides = Object.fromEntries(Object.entries(n.overrides).map(([k, v]) => [to(k), v]));
+      }
+      return [n.id, n];
+    })
+  );
+  c.root = c.root.map(to);
+  if (c.activeAnimation) c.activeAnimation = to(c.activeAnimation);
+  for (const a of c.animations) for (const t of a.tracks) t.nodeId = to(t.nodeId);
+  for (const sm of c.stateMachines) {
+    sm.id = fresh(sm.id, "s");
+    for (const s of sm.states) {
+      s.id = fresh(s.id, "st");
+      if (s.animation) s.animation = to(s.animation);
+    }
+    sm.initial = to(sm.initial);
+    for (const t of sm.transitions) Object.assign(t, { id: fresh(t.id, "t"), from: to(t.from), to: to(t.to) });
+    for (const l of sm.listeners) Object.assign(l, { id: fresh(l.id, "l"), nodeId: to(l.nodeId) });
+  }
+  return c;
+}
+
 // ../core/src/commands.ts
 var Id = external_exports.string().min(1);
 var Time = external_exports.number().finite().min(0);
@@ -29424,6 +29522,7 @@ function summary(doc) {
     height: doc.height,
     fps: doc.fps,
     background: doc.background,
+    ...doc.artboards.length > 1 ? { artboards: artboardSummary(doc) } : {},
     nodes: tree,
     animations: doc.animations.map((a) => ({
       id: a.id,
@@ -29999,19 +30098,19 @@ var coreCommands = [
     id: "export.svg",
     title: "Export SVG",
     description: "Static SVG markup of the frame at `time` seconds.",
-    params: external_exports.object({ time: external_exports.number().finite().default(0), animation: Id.optional() }),
+    params: external_exports.object({ time: external_exports.number().finite().default(0), animation: Id.optional(), artboard: Id.optional() }),
     mutates: false,
-    run: ({ doc }, p) => ({ svg: exportSvg(doc, p.time, p.animation) })
+    run: ({ doc }, p) => ({ svg: exportSvg(withArtboard(doc, p.artboard), p.time, p.animation) })
   }),
   defineCommand({
     id: "export.lottie",
     title: "Export Lottie",
     description: "Lottie (Bodymovin) JSON of an animation, playable by lottie-web, lottie-ios, lottie-android and Skottie.",
-    params: external_exports.object({ animation: Id.optional() }),
+    params: external_exports.object({ animation: Id.optional(), artboard: Id.optional() }),
     mutates: false,
     run: ({ doc }, p) => {
       const warnings = [];
-      const lottie = exportLottie(doc, p.animation, warnings);
+      const lottie = exportLottie(withArtboard(doc, p.artboard), p.animation, warnings);
       return { lottie, warnings: [...new Set(warnings)] };
     }
   })
@@ -31985,6 +32084,8 @@ var smCommands = [
 var esc3 = (s) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 function embedHtml(doc, playerJs, opts = {}) {
   const json2 = JSON.stringify(doc).replace(/</g, "\\u003c");
+  const board = opts.artboard ? ` artboard="${esc3(opts.artboard)}"` : "";
+  const { width, height, background } = withArtboard(doc, opts.artboard);
   const sm = opts.stateMachine ? ` state-machine="${esc3(opts.stateMachine)}"` : "";
   return `<!doctype html>
 <html lang="en">
@@ -31993,10 +32094,10 @@ function embedHtml(doc, playerJs, opts = {}) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc3(opts.title ?? doc.name)}</title>
 <meta name="generator" content="Kinetra, based on RaveAnima by Dias Zhumagaliyev: https://dias.now">
-<style>html,body{margin:0;height:100%;background:${doc.background}}body{display:grid;place-items:center}anima-player{width:min(100vw,calc(100vh * ${doc.width} / ${doc.height}));}</style>
+<style>html,body{margin:0;height:100%;background:${background}}body{display:grid;place-items:center}anima-player{width:min(100vw,calc(100vh * ${width} / ${height}));}</style>
 </head>
 <body>
-<anima-player${sm}><script type="application/anima+json">${json2}</script></anima-player>
+<anima-player${board}${sm}><script type="application/anima+json">${json2}</script></anima-player>
 <script>${playerJs.replace(/<\/script/gi, "<\\/script")}</script>
 </body>
 </html>
@@ -32178,6 +32279,99 @@ function planVideo(doc, format, o = {}) {
   const frames = whole ? Math.max(1, Math.round(end * loops * fps)) : part * loops;
   return { width: even(doc.width), height: even(doc.height), fps, frames, timeAt: (f) => whole ? f / fps : from + f % part / fps };
 }
+
+// ../core/src/commands-artboard.ts
+var Ref2 = external_exports.string().min(1);
+var Name = external_exports.string().trim().min(1);
+var Size = external_exports.number().int().min(1).max(16384);
+function open2(doc, editor, ref) {
+  if (!findArtboard(doc, ref).content) return;
+  switchArtboard(doc, ref);
+  editor.state.selection = [];
+  editor.state.time = 0;
+}
+var artboardCommands = [
+  defineCommand({
+    id: "artboard.list",
+    title: "Artboards",
+    description: "Artboards of the file in order, with size and layer count. Commands edit the open one; artboard.select opens another.",
+    params: external_exports.object({}),
+    mutates: false,
+    run: ({ doc }) => ({ artboards: artboardSummary(doc) })
+  }),
+  defineCommand({
+    id: "artboard.add",
+    title: "New artboard",
+    description: "Add an empty artboard and open it. Size and background default to the open one. Each artboard has its own layers, components, animations and state machines.",
+    params: external_exports.object({ name: Name.optional(), width: Size.optional(), height: Size.optional(), background: ColorSchema.optional() }),
+    mutates: true,
+    run: ({ doc, editor }, p) => {
+      const b = addArtboard(doc, p.name, emptyContent({ width: p.width ?? doc.width, height: p.height ?? doc.height, background: p.background ?? doc.background }));
+      const r = { id: b.id, name: b.name };
+      open2(doc, editor, b.id);
+      return r;
+    }
+  }),
+  defineCommand({
+    id: "artboard.select",
+    title: "Open artboard",
+    description: "Open an artboard (id or name): every other command then works on it.",
+    params: external_exports.object({ id: Ref2 }),
+    mutates: true,
+    run: ({ doc, editor }, p) => {
+      open2(doc, editor, p.id);
+      const b = openArtboardOf(doc);
+      return { id: b.id, name: b.name, width: doc.width, height: doc.height };
+    }
+  }),
+  defineCommand({
+    id: "artboard.update",
+    title: "Artboard settings",
+    description: "Rename an artboard or move it in the list (index 0 is first). Default: the open one. Size and background of the open artboard: doc.setProps.",
+    params: external_exports.object({ id: Ref2.optional(), name: Name.optional(), index: external_exports.number().int().min(0).optional() }),
+    mutates: true,
+    run: ({ doc }, p) => {
+      const at = artboardsOf(doc).indexOf(p.id === void 0 ? openArtboardOf(doc) : findArtboard(doc, p.id));
+      const id = artboardsOf(doc)[Math.max(0, at)].id;
+      doc.artboards = [...artboardsOf(doc)];
+      const b = findArtboard(doc, id);
+      if (p.name !== void 0) b.name = p.name;
+      if (p.index !== void 0) {
+        doc.artboards.splice(doc.artboards.indexOf(b), 1);
+        doc.artboards.splice(p.index, 0, b);
+      }
+      return { artboards: artboardSummary(doc) };
+    }
+  }),
+  defineCommand({
+    id: "artboard.duplicate",
+    title: "Duplicate artboard",
+    description: "Copy an artboard with its layers and animations (new ids) and open the copy. Default: the open one.",
+    params: external_exports.object({ id: Ref2.optional(), name: Name.optional() }),
+    mutates: true,
+    run: ({ doc, editor }, p) => {
+      const src = p.id === void 0 ? openArtboardOf(doc) : findArtboard(doc, p.id);
+      const at = artboardsOf(doc).findIndex((b3) => b3.id === src.id);
+      const b = addArtboard(doc, p.name ?? `${src.name} copy`, copyContent(doc, src.content ?? doc), at + 1);
+      const r = { id: b.id, name: b.name };
+      open2(doc, editor, b.id);
+      return r;
+    }
+  }),
+  defineCommand({
+    id: "artboard.delete",
+    title: "Delete artboard",
+    description: "Delete an artboard with everything on it. When it was open, its neighbour opens.",
+    params: external_exports.object({ id: Ref2 }),
+    mutates: true,
+    run: ({ doc, editor }, p) => {
+      const was = openArtboardOf(doc).id;
+      const gone = removeArtboard(doc, p.id);
+      if (gone.id === was) Object.assign(editor.state, { selection: [], time: 0 });
+      return { deleted: gone.id, open: openArtboardOf(doc).id };
+    }
+  })
+];
 
 // ../../node_modules/fflate/esm/index.mjs
 import { createRequire } from "module";
@@ -32734,7 +32928,7 @@ var ANIMA_VERSION = "0.2.0";
 var PRODUCT_NAME = "Kinetra";
 var ATTRIBUTION = "Based on RaveAnima by Dias Zhumagaliyev: https://dias.now \xB7 hello@dias.now";
 function createEditor(doc) {
-  return new Editor([...coreCommands, ...editCommands, ...componentCommands, ...smCommands], doc);
+  return new Editor([...coreCommands, ...editCommands, ...componentCommands, ...smCommands, ...artboardCommands], doc);
 }
 
 // src/backend.ts
@@ -32858,6 +33052,11 @@ component.create {ids} makes a reusable main; component.place {component, x, y, 
 (delay staggers the motion inside); component.override {id, nodeId, prop, value} changes text or colour in one copy;
 component.list shows layer ids; component.detach / component.release turn them back into groups.
 Animate the layers inside the main: every instance follows.
+
+## Artboards
+A file can hold several (doc.inspect lists them when there is more than one). Commands edit the open one:
+artboard.add {name,width,height}, artboard.select {id}, artboard.duplicate, artboard.update, artboard.delete. Artboards share nothing;
+move layers across with node.copy, artboard.select, node.paste. Renders and exports take artboard (id or name).
 
 ## Workflow
 1. doc.new {width,height,background} (or doc_open)
@@ -33076,8 +33275,9 @@ function formatFromPath(path) {
   if (["anima", "svg", "png", "mp4", "webm", "mov", "gif", "html"].includes(ext)) return ext;
   throw new Error(`Cannot tell the format from "${path}". Use .anima, .json (Lottie), .html (interactive web page), .svg, .png, .mp4, .webm, .mov or .gif`);
 }
-async function exportTo(doc, path, opts = {}) {
+async function exportTo(file2, path, opts = {}) {
   const format = formatFromPath(path);
+  const doc = withArtboard(file2, opts.artboard);
   mkdirSync(dirname(resolve(path)), { recursive: true });
   const write = (data) => {
     writeFileSync(path, data);
@@ -33085,14 +33285,14 @@ async function exportTo(doc, path, opts = {}) {
   };
   switch (format) {
     case "anima":
-      writeDocument(path, doc);
+      writeDocument(path, file2);
       return { path, format };
     case "lottie":
       return write(JSON.stringify(exportLottie(doc, opts.animation)));
     case "svg":
       return write(exportSvg(doc, opts.time ?? 0, opts.animation));
     case "html":
-      return write(embedHtml(doc, '/* Kinetra Player 0.2.0. Based on RaveAnima by Dias Zhumagaliyev: https://dias.now. MIT License */\n"use strict";var AnimaPlayer=(()=>{var z=Object.defineProperty;var Tt=Object.getOwnPropertyDescriptor;var Et=Object.getOwnPropertyNames;var Nt=Object.prototype.hasOwnProperty;var It=(t,e,n)=>e in t?z(t,e,{enumerable:!0,configurable:!0,writable:!0,value:n}):t[e]=n;var Ot=(t,e)=>{for(var n in e)z(t,n,{get:e[n],enumerable:!0})},jt=(t,e,n,i)=>{if(e&&typeof e=="object"||typeof e=="function")for(let r of Et(e))!Nt.call(t,r)&&r!==n&&z(t,r,{get:()=>e[r],enumerable:!(i=Tt(e,r))||i.enumerable});return t};var Rt=t=>jt(z({},"__esModule",{value:!0}),t);var m=(t,e,n)=>It(t,typeof e!="symbol"?e+"":e,n);var ln={};Ot(ln,{AnimaPlayer:()=>X,PLAYER_VERSION:()=>sn});var Lt=/^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;function G(t){return typeof t=="string"&&Lt.test(t)}function B(t){if(!G(t))throw new Error(`Invalid colour "${t}", expected #rrggbb or #rrggbbaa`);let e=t.slice(1);e.length<=4&&(e=[...e].map(i=>i+i).join(""));let n=i=>parseInt(e.slice(i,i+2),16);return{r:n(0),g:n(2),b:n(4),a:e.length===8?n(6)/255:1}}function Ft({r:t,g:e,b:n,a:i}){let r=o=>Math.round(Math.min(255,Math.max(0,o))).toString(16).padStart(2,"0");return`#${r(t)}${r(e)}${r(n)}${i>=1?"":r(i*255)}`}function st(t,e,n){let i=B(t),r=B(e);return Ft({r:i.r+(r.r-i.r)*n,g:i.g+(r.g-i.g)*n,b:i.b+(r.b-i.b)*n,a:i.a+(r.a-i.a)*n})}function P(t){let{r:e,g:n,b:i,a:r}=B(t);return`rgba(${e}, ${n}, ${i}, ${r})`}function I(t,e){let n=t;for(let i of e.split(".")){if(n===null||typeof n!="object")return;n=n[i]}return n}function A(t,e,n){let i=e.split("."),r=t;for(let a of i.slice(0,-1)){let s=r[a];if(s===null||typeof s!="object")throw new Error(`Property path "${e}" does not exist`);r=s}let o=i[i.length-1];if(!(o in r))throw new Error(`Property path "${e}" does not exist`);r[o]=n}function J(t){return Array.isArray(t)&&t.every(e=>e&&typeof e=="object"&&"x"in e&&"outX"in e)}var at=t=>Array.isArray(t)&&t.length>0&&t.every(e=>e&&typeof e=="object"&&J(e.points));function D(t,e,n){return typeof t=="number"&&typeof e=="number"?t+(e-t)*n:G(t)&&G(e)?st(t,e,Math.min(1,Math.max(0,n))):J(t)&&J(e)&&t.length===e.length?t.map((i,r)=>{let o=e[r],a=s=>i[s]+(o[s]-i[s])*n;return{x:a("x"),y:a("y"),inX:a("inX"),inY:a("inY"),outX:a("outX"),outY:a("outY")}}):at(t)&&at(e)&&t.length===e.length?t.map((i,r)=>({closed:i.closed,points:D(i.points,e[r].points,n)})):n>=1?e:t}function O(t){return t.type==="group"?t.children:t.type==="instance"?t.children??[]:[]}var Yt=t=>t.animation!==null||t.delay!==0||t.speed!==1;function S(t,e=null,n,i){let r=Object.values(t.nodes).filter(u=>u.type==="instance"&&!u.children&&(!i||u.id===i));if(!r.length)return t;let o={...t,nodes:{...t.nodes}},a=u=>{if(!u)return;let c=k(u);return c.type==="instance"&&delete c.children,c},s=(u,c,h)=>{u.children=[];let w=c.look(u.source);if(w?.type!=="group"||h.includes(u.source))return;u.clip=w.clip;let x=Xt(u,c),v=(b,M)=>{let d=x.look(b);if(!d)return null;let p=d.type==="group"?d.children:[];d.id=`${u.id}_${b}`,d.parent=M;let g=Object.entries(u.overrides[b]??{});for(let[y,$]of g)try{A(d,y,k($))}catch{}return o.nodes[d.id]=d,n?.set(d.id,{source:b,timed:x.timed,fixed:g.map(([y])=>y)}),d.type==="group"?d.children=p.map(y=>v(y,d.id)).filter(y=>!!y):d.type==="instance"&&s(d,x,[...h,u.source]),d.id};u.children=w.children.map(b=>v(b,u.id)).filter(b=>!!b)},l={look:u=>a(t.nodes[u]),clock:e,timed:!1};for(let u of r){let c=a(u);o.nodes[c.id]=c,s(c,l,[])}return o}function Xt(t,e){if(!Yt(t))return e;let n=e.clock;if(!n)return{...e,timed:!0};let i=t.animation!==null?n.rest.animations.find(s=>s.id===t.animation)??null:null,r=i??n.anim,o=((i?n.wall??n.time:n.time)-t.delay)*t.speed,a=r?j(r,o):0;return{timed:!0,clock:{rest:n.rest,anim:r,time:o},look:s=>{let l=n.rest.nodes[s];if(!l)return;let u=k(l);u.type==="instance"&&delete u.children;for(let c of r?.tracks??[]){if(c.nodeId!==s)continue;let h=R(c.keys,a);if(h!==void 0)try{A(u,c.prop,k(h))}catch{}}return u}}}function ut(t){return[{kind:"fill",paint:t.fill},...t.stroke?[{kind:"stroke",...t.stroke}]:[],...t.paints??[]]}var L={trimStart:0,trimEnd:1,trimOffset:0},zt={group:{children:[],clip:!1,component:!1},instance:{source:"",animation:null,delay:0,speed:1,overrides:{}},rect:{width:200,height:200,cornerRadius:0,...L},ellipse:{width:200,height:200,...L},polygon:{radius:100,sides:6,...L},star:{radius:100,innerRadius:50,points:5,...L},path:{points:[],closed:!0,subpaths:[],fillRule:"nonzero",...L},text:{text:"Text",fontFamily:"SF Pro Display",fontSize:64,fontWeight:600,lineHeight:1.2,letterSpacing:0,align:"center"},image:{src:"",width:400,height:300}},Bt={visible:!0,locked:!1,opacity:1,blur:0,shadow:null,paints:[]};function ct(t){t.stateMachines??(t.stateMachines=[]);for(let e of Object.values(t.nodes)){let n=e;for(let[i,r]of Object.entries({...Bt,...zt[e.type]}))i in n||(n[i]=structuredClone(r));e.stroke&&(e.stroke={...e.stroke,dash:e.stroke.dash??[],dashOffset:e.stroke.dashOffset??0})}return t}function lt(t,e){let n=e??t.activeAnimation,i=t.animations.find(r=>r.id===n||r.name===n);if(!i)throw new Error(n?`Animation "${n}" not found`:"Document has no active animation, run anim.new first");return i}function k(t){return structuredClone(t)}var mt={easeIn:[.42,0,1,1],easeOut:[0,0,.58,1],easeInOut:[.42,0,.58,1],backIn:[.36,0,.66,-.56],backOut:[.34,1.56,.64,1],backInOut:[.68,-.6,.32,1.6]},Sn=["linear","hold",...Object.keys(mt)];function Gt(t){return t==="hold"?null:t==="linear"?[0,0,1,1]:typeof t=="string"?mt[t]:t.cubic}function U(t,e,n){let i=1-n;return 3*i*i*n*t+3*i*n*n*e+n*n*n}function _t(t,e,n){let i=1-n;return 3*i*i*t+6*i*n*(e-t)+3*n*n*(1-e)}function Ut(t,e,n,i,r){if(r<=0)return 0;if(r>=1)return 1;let o=r;for(let l=0;l<8;l++){let u=U(t,n,o)-r;if(Math.abs(u)<1e-6)return U(e,i,o);let c=_t(t,n,o);if(Math.abs(c)<1e-6)break;o-=u/c}let a=0,s=1;o=r;for(let l=0;l<40;l++){let u=U(t,n,o);if(Math.abs(u-r)<1e-7)break;u<r?a=o:s=o,o=(a+s)/2}return U(e,i,o)}function ft(t,e){let n=Gt(t);return n?t==="linear"?e:Ut(n[0],n[1],n[2],n[3],e):e>=1?1:0}function j(t,e){let n=t.duration;if(n<=0)return 0;if(t.loop==="none")return Math.min(Math.max(e,0),n);if(e>=0&&e<n)return e;if(t.loop==="loop")return(e%n+n)%n;let i=(e%(2*n)+2*n)%(2*n);return i<=n?i:2*n-i}function R(t,e){if(t.length===0)return;let n=t[0];if(e<=n.time)return n.value;for(let i=0;i<t.length-1;i++){let r=t[i],o=t[i+1];if(e<o.time){let a=o.time-r.time,s=a<=0?1:(e-r.time)/a;return D(r.value,o.value,ft(r.ease,s))}}return t[t.length-1].value}function _(t,e,n){let i=k(t);if(t.animations.length===0||n===void 0&&!t.activeAnimation)return S(i,{rest:t,anim:null,time:e});let r=lt(t,n),o=j(r,e);for(let a of r.tracks)Wt(i,a,o);return S(i,{rest:t,anim:r,time:r.loop==="pingpong"?e:o})}function Wt(t,e,n){let i=t.nodes[e.nodeId];if(!i)return;let r=R(e.keys,n);if(r!==void 0)try{A(i,e.prop,k(r))}catch{}}var bt=[1,0,0,1,0,0];function Ht(t,e){return[t[0]*e[0]+t[2]*e[1],t[1]*e[0]+t[3]*e[1],t[0]*e[2]+t[2]*e[3],t[1]*e[2]+t[3]*e[3],t[0]*e[4]+t[2]*e[5]+t[4],t[1]*e[4]+t[3]*e[5]+t[5]]}function yt(t){let e=t[0]*t[3]-t[1]*t[2];if(Math.abs(e)<1e-12)return[...bt];let n=1/e;return[t[3]*n,-t[1]*n,-t[2]*n,t[0]*n,(t[2]*t[5]-t[3]*t[4])*n,(t[1]*t[4]-t[0]*t[5])*n]}function xt(t,e,n){return{x:t[0]*e+t[2]*n+t[4],y:t[1]*e+t[3]*n+t[5]}}function W(t){let e=t.rotation*Math.PI/180,n=Math.cos(e),i=Math.sin(e),r=n*t.scaleX,o=i*t.scaleX,a=-i*t.scaleY,s=n*t.scaleY;return[r,o,a,s,t.x-r*t.originX-a*t.originY,t.y-o*t.originX-s*t.originY]}function vt(t,e){let n=[],i=t.nodes[e];for(;i;)n.unshift(i),i=i.parent?t.nodes[i.parent]:void 0;return n.reduce((r,o)=>Ht(r,W(o.transform)),[...bt])}var V=.5522847498;function f(t,e,n=0,i=0,r=0,o=0){return{x:t,y:e,inX:n,inY:i,outX:r,outY:o}}function Kt(t){switch(t.type){case"path":return{points:t.points,closed:t.closed};case"ellipse":{let e=t.width/2,n=t.height/2,i=e*V,r=n*V;return{closed:!0,points:[f(0,-n,-i,0,i,0),f(e,0,0,-r,0,r),f(0,n,i,0,-i,0),f(-e,0,0,r,0,-r)]}}case"rect":{let e=t.width/2,n=t.height/2,i=Math.max(0,Math.min(t.cornerRadius,e,n));if(i===0)return{closed:!0,points:[f(-e,-n),f(e,-n),f(e,n),f(-e,n)]};let r=i*V;return{closed:!0,points:[f(-e+i,-n,-r,0,0,0),f(e-i,-n,0,0,r,0),f(e,-n+i,0,-r,0,0),f(e,n-i,0,0,0,r),f(e-i,n,r,0,0,0),f(-e+i,n,0,0,-r,0),f(-e,n-i,0,r,0,0),f(-e,-n+i,0,0,0,-r)]}}case"polygon":{let e=Math.max(3,Math.round(t.sides));return{closed:!0,points:Array.from({length:e},(n,i)=>{let r=-Math.PI/2+i*2*Math.PI/e;return f(Math.cos(r)*t.radius,Math.sin(r)*t.radius)})}}case"star":{let e=Math.max(2,Math.round(t.points));return{closed:!0,points:Array.from({length:e*2},(n,i)=>{let r=-Math.PI/2+i*Math.PI/e,o=i%2===0?t.radius:t.innerRadius;return f(Math.cos(r)*o,Math.sin(r)*o)})}}}}var wt=(t,e,n)=>{let i=Number(/(\\d+(?:\\.\\d+)?)px/.exec(e)?.[1]??16);return t.length*(i*.56+n)};function kt(t){wt=t}function Q(t){return`${t.fontWeight} ${t.fontSize}px ${/[\\s,]/.test(t.fontFamily)&&!t.fontFamily.includes(",")?`"${t.fontFamily}"`:t.fontFamily}`}function q(t){let e=Q(t),n=t.text.split(`\n`),i=t.fontSize*t.lineHeight,r=n.map(s=>wt(s,e,t.letterSpacing)),o=Math.max(0,...r),a=n.length*i;return{width:o,height:a,lines:n.map((s,l)=>({text:s,width:r[l],x:t.align==="left"?-o/2:t.align==="right"?o/2:0,y:-a/2+i*(l+.5)}))}}function ht(t,e){return{closed:!0,points:[f(-t/2,-e/2),f(t/2,-e/2),f(t/2,e/2),f(-t/2,e/2)]}}function F(t){if(t.type==="group"||t.type==="instance")return[];if(t.type==="image")return[ht(t.width,t.height)];if(t.type==="text"){let n=q(t);return[ht(n.width,n.height)]}let e=Kt(t);return t.type==="path"?[e,...t.subpaths??[]]:[e]}function Y(t,e,n){let i=t.length,r=e?i:i-1;for(let o=0;o<r;o++){let a=t[o],s=t[(o+1)%i];n(a,a.x+a.outX,a.y+a.outY,s.x+s.inX,s.y+s.inY,s)}}function dt(t,e,n,i,r){let o=1-r;return o*o*o*t+3*o*o*r*e+3*o*r*r*n+r*r*r*i}function pt(t){let e=[];return Y(t.points,t.closed,(n,i,r,o,a,s)=>e.push({x0:n.x,y0:n.y,c1x:i,c1y:r,c2x:o,c2y:a,x1:s.x,y1:s.y})),e}var Z=24;function Jt(t){let e=[0],n=t.x0,i=t.y0,r=0;for(let o=1;o<=Z;o++){let a=o/Z,s=dt(t.x0,t.c1x,t.c2x,t.x1,a),l=dt(t.y0,t.c1y,t.c2y,t.y1,a);r+=Math.hypot(s-n,l-i),e.push(r),n=s,i=l}return e}function gt(t,e){let n=t[t.length-1];if(e<=0||n===0)return 0;if(e>=n)return 1;let i=1;for(;t[i]<e;)i++;let r=t[i-1],o=t[i];return(i-1+(e-r)/(o-r||1))/Z}function Vt(t,e,n){let r=(p=>{let g=1-p,y=g*t.x0+p*t.c1x,$=g*t.y0+p*t.c1y,C=g*t.c1x+p*t.c2x,T=g*t.c1y+p*t.c2y,E=g*t.c2x+p*t.x1,N=g*t.c2y+p*t.y1,et=g*y+p*C,it=g*$+p*T,rt=g*C+p*E,ot=g*T+p*N;return{ax:y,ay:$,cx:E,cy:N,dx:et,dy:it,ex:rt,ey:ot,x:g*et+p*rt,y:g*it+p*ot}})(e),o={x0:r.x,y0:r.y,c1x:r.ex,c1y:r.ey,c2x:r.cx,c2y:r.cy,x1:t.x1,y1:t.y1},a=e>=1?0:(n-e)/(1-e),s=1-a,l=s*o.x0+a*o.c1x,u=s*o.y0+a*o.c1y,c=s*o.c1x+a*o.c2x,h=s*o.c1y+a*o.c2y,w=s*o.c2x+a*o.x1,x=s*o.c2y+a*o.y1,v=s*l+a*c,b=s*u+a*h,M=s*c+a*w,d=s*h+a*x;return{x0:o.x0,y0:o.y0,c1x:l,c1y:u,c2x:v,c2y:b,x1:s*v+a*M,y1:s*b+a*d}}function $t(t,e,n,i){let r=[],o=Math.min(e,n),a=Math.max(e,n);if(a-o>=1-1e-9&&i%1===0)return t.map(pt);if(a-o<=1e-9)return[];o+=i,a+=i;let s=Math.floor(o);o-=s,a-=s;let l=a<=1?[[o,a]]:[[o,1],[0,a-1]];for(let u of t){let c=pt(u),h=c.map(Jt),w=h.map(v=>v[v.length-1]),x=w.reduce((v,b)=>v+b,0);if(x!==0)for(let[v,b]of l){let M=v*x,d=b*x,p=[],g=0;c.forEach((y,$)=>{let C=g,T=g+w[$];if(g=T,T<=M||C>=d)return;let E=gt(h[$],Math.max(0,M-C)),N=gt(h[$],Math.min(w[$],d-C));p.push(E<=0&&N>=1?y:Vt(y,E,N))}),p.length&&r.push(p)}}return r}function Zt(t,e){switch(e.type){case"none":return null;case"solid":return P(e.color);case"linear":{let n=t.createLinearGradient(e.from.x,e.from.y,e.to.x,e.to.y);for(let i of e.stops)n.addColorStop(Math.min(1,Math.max(0,i.offset)),P(i.color));return n}case"radial":{let n=t.createRadialGradient(e.center.x,e.center.y,0,e.center.x,e.center.y,Math.max(1e-4,e.radius));for(let i of e.stops)n.addColorStop(Math.min(1,Math.max(0,i.offset)),P(i.color));return n}}}function Qt(t,e){let n=t.getTransform?.();return n&&Math.sqrt(Math.abs(n.a*n.d-n.b*n.c))||e}function At(t,e){for(let{points:n,closed:i}of e)n.length&&(t.moveTo(n[0].x,n[0].y),Y(n,i,(r,o,a,s,l,u)=>t.bezierCurveTo(o,a,s,l,u.x,u.y)),i&&t.closePath())}function qt(t,e){for(let n of e){t.moveTo(n[0].x0,n[0].y0);for(let i of n)t.bezierCurveTo(i.c1x,i.c1y,i.c2x,i.c2y,i.x1,i.y1)}}function tn(t){return"trimStart"in t&&(t.trimStart>0||t.trimEnd<1||(t.trimOffset??0)%1!==0)}function St(t,e,n){e.blur>0&&"filter"in t&&(t.filter=`blur(${e.blur*n}px)`),e.shadow&&(t.shadowColor=P(e.shadow.color),t.shadowBlur=e.shadow.blur*n,t.shadowOffsetX=e.shadow.x*n,t.shadowOffsetY=e.shadow.y*n)}function nn(t,e,n){t.strokeStyle=n,t.lineWidth=e.width,t.lineJoin=e.join,t.lineCap=e.cap,t.setLineDash(e.dash?.some(i=>i>0)?e.dash:[]),t.lineDashOffset=e.dashOffset??0}function Ct(t){"filter"in t&&(t.filter="none"),t.shadowColor="rgba(0,0,0,0)",t.shadowBlur=0,t.shadowOffsetX=0,t.shadowOffsetY=0}function Mt(t,e,n,i){for(let r of ut(e)){if(r.kind==="stroke"&&!(r.width>0))continue;let o=Zt(t,r.paint);o!==null&&(r.kind==="stroke"?nn(t,r,o):t.fillStyle=o,i(r)!==!1&&e.shadow&&(Ct(t),e.blur>0&&"filter"in t&&(t.filter=`blur(${e.blur*n}px)`)))}}function tt(t,e,n,i,r){if(!n.visible||n.opacity<=0)return;t.save(),t.transform(...W(n.transform));let o=Qt(t,r.scale??1),a=i*Math.min(1,Math.max(0,n.opacity));if(n.type==="group"||n.type==="instance"){let s=O(n);if(n.clip&&s.length>1){let u=e.nodes[s[0]];u&&u.type!=="group"&&u.type!=="instance"&&(t.save(),t.transform(...W(u.transform)),t.beginPath(),At(t,F(u)),t.restore(),t.clip(u.type==="path"?u.fillRule:"nonzero")),s=s.slice(1)}let l=n.blur>0||n.shadow;for(let u of s){let c=e.nodes[u];c&&(l?(t.save(),St(t,n,o),tt(t,e,c,a,r),t.restore()):tt(t,e,c,a,r))}t.restore();return}if(t.globalAlpha=a,St(t,n,o),n.type==="image"){let s=r.images?.get(n.src);s?t.drawImage(s,-n.width/2,-n.height/2,n.width,n.height):(t.fillStyle="rgba(10,10,11,0.06)",t.fillRect(-n.width/2,-n.height/2,n.width,n.height))}else if(n.type==="text"){let s=q(n);t.font=Q(n),t.textAlign=n.align,t.textBaseline="middle","letterSpacing"in t&&(t.letterSpacing=`${n.letterSpacing}px`),Mt(t,n,o,l=>{for(let u of s.lines)l.kind==="fill"?t.fillText(u.text,u.x,u.y):t.strokeText(u.text,u.x,u.y)})}else{let s=F(n),l=tn(n),u=s.some(c=>c.closed);t.beginPath(),l?qt(t,$t(s,n.trimStart,n.trimEnd,n.trimOffset)):At(t,s),Mt(t,n,o,c=>(c.kind==="stroke"?t.stroke():u&&t.fill(n.type==="path"?n.fillRule:"nonzero"),c.kind==="stroke"||u))}t.restore()}function Pt(t,e,n={}){e=S(e);let i=n.scale??1;t.save(),t.setTransform(i,0,0,i,n.offsetX??0,n.offsetY??0),t.globalAlpha=1,Ct(t),n.background!==!1&&(t.fillStyle=P(e.background),t.fillRect(0,0,e.width,e.height));for(let r of e.root){let o=e.nodes[r];o&&tt(t,e,o,1,n)}t.restore()}function en(t){return[...new Set(Object.values(t.nodes).flatMap(e=>e.type==="image"&&e.src?[e.src]:[]))]}async function Dt(t,e,n=new Map){return await Promise.all(en(t).filter(i=>!n.has(i)).map(async i=>{try{n.set(i,await e(i))}catch{}})),n}function rn(t,e){let n=e?t.stateMachines.find(i=>i.id===e||i.name===e):t.stateMachines[0];if(!n)throw new Error(e?`State machine "${e}" not found`:"Document has no state machine, run sm.new first");return n}function on(t,e,n,i=1){for(let r of e.tracks){let o=t.nodes[r.nodeId];if(!o)continue;let a=R(r.keys,n);if(a!==void 0)try{A(o,r.prop,i>=1?k(a):D(I(o,r.prop),a,i))}catch{}}}var H=class{constructor(e,n){m(this,"doc",e);m(this,"sm");m(this,"inputs",new Map);m(this,"fired",new Set);m(this,"hovered",null);m(this,"current");m(this,"previous",null);m(this,"mixTime",0);m(this,"wall",0);m(this,"mixDuration",0);m(this,"history",[]);this.sm=rn(e,n);for(let r of this.sm.inputs)this.inputs.set(r.name,r.type==="trigger"?!1:r.value);let i=this.sm.states.find(r=>r.id===this.sm.initial)??this.sm.states[0];if(!i)throw new Error(`State machine "${this.sm.name}" has no states`);this.current={state:i,time:0},this.history.push(i.name),this.settle()}input(e){let n=this.sm.inputs.find(i=>i.name===e);if(!n)throw new Error(`Unknown input "${e}" (inputs: ${this.sm.inputs.map(i=>i.name).join(", ")||"none"})`);return n}setInput(e,n){let i=this.input(e);if(i.type==="trigger")return this.fire(e);this.inputs.set(e,i.type==="bool"?!!n:Number(n)),this.settle()}fire(e){let n=this.input(e);if(n.type!=="trigger")throw new Error(`"${e}" is a ${n.type} input; use setInput`);this.fired.add(e),this.settle()}anim(e){return e.animation?this.doc.animations.find(n=>n.id===e.animation)??null:null}progress(e){let n=this.anim(e.state);return!n||n.duration<=0?1:e.time/n.duration}holds(e){let n=this.inputs.get(e.input);if(e.op==="fired")return this.fired.has(e.input);let i=e.value??!0;switch(e.op){case"==":return n===i;case"!=":return n!==i;case">":return Number(n)>Number(i);case"<":return Number(n)<Number(i);case">=":return Number(n)>=Number(i);case"<=":return Number(n)<=Number(i)}}pick(){let e=this.current.state.id;for(let n of this.sm.transitions)if(!(n.from!==e&&!(n.from==="any"&&n.to!==e))&&!(n.exitTime!==null&&this.progress(this.current)<n.exitTime)&&!(!n.conditions.length&&n.exitTime===null)&&n.conditions.every(i=>this.holds(i)))return n;return null}settle(){for(let e=0;e<8;e++){let n=this.pick();if(!n)break;let i=this.sm.states.find(r=>r.id===n.to);if(!i)break;this.previous=n.duration>0?this.current:null,this.mixDuration=n.duration,this.mixTime=0,this.current={state:i,time:0},this.history.push(i.name)}this.fired.clear()}advance(e){let n=i=>i.time+=e*(i.state.speed||1);return this.wall+=e,n(this.current),this.previous&&(n(this.previous),this.mixTime+=e,this.mixTime>=this.mixDuration&&(this.previous=null)),this.settle(),!this.isSettled()}isSettled(){if(this.previous||Object.values(this.doc.nodes).some(n=>n.type==="instance"&&n.animation!==null))return!1;let e=this.anim(this.current.state);return!e||!e.tracks.length?!0:e.loop==="none"&&this.current.time>=e.duration}evaluate(){let e=s=>{let l=k(this.doc),u=this.anim(s.state);return u&&on(l,u,j(u,s.time)),{out:l,a:u}},n=e(this.current),i=()=>S(n.out,{rest:this.doc,anim:n.a,time:this.current.time,wall:this.wall});if(!this.previous)return i();let r=e(this.previous),o=Math.min(1,this.mixTime/(this.mixDuration||1)),a=new Set([...r.a?.tracks??[],...n.a?.tracks??[]].map(s=>`${s.nodeId}\\0${s.prop}`));for(let s of a){let[l,u]=s.split("\\0"),c=r.out.nodes[l],h=n.out.nodes[l];if(!(!c||!h))try{A(h,u,D(I(c,u),I(h,u),o))}catch{}}return i()}pointer(e,n){return n?this.dispatch(e,this.chain(n)):!1}hover(e){if(e===this.hovered)return!1;let n=this.chain(this.hovered),i=this.chain(e);return this.hovered=e,this.dispatch("leave",new Set([...n].filter(r=>!i.has(r)))),this.dispatch("enter",new Set([...i].filter(r=>!n.has(r)))),!0}chain(e){let n=new Set;for(let i=e;i;i=this.doc.nodes[i]?.parent??null)n.add(i);return n}dispatch(e,n){let i=!1;for(let r of this.sm.listeners){if(r.event!==e||!n.has(r.nodeId))continue;i=!0;let o=this.sm.inputs.find(a=>a.name===r.input);o&&(r.action==="fire"||o.type==="trigger"?this.fired.add(r.input):r.action==="toggle"?this.inputs.set(r.input,!this.inputs.get(r.input)):this.inputs.set(r.input,o.type==="bool"?!!r.value:Number(r.value??0)))}return i&&this.settle(),i}interactiveNodes(){return new Set(this.sm.listeners.map(e=>e.nodeId))}};var sn="0.2.0",nt=typeof document<"u"?document.createElement("canvas").getContext("2d"):null;nt&&kt((t,e,n)=>(nt.font=e,nt.measureText(t).width+Math.max(0,t.length-1)*n));function an(t){return new Promise((e,n)=>{let i=new Image;i.crossOrigin="anonymous",i.onload=()=>e(i),i.onerror=n,i.src=t})}var K=typeof document<"u"?document.createElement("canvas").getContext("2d"):null;function un(t,e,n){if(!K)return null;let i=null,r=(o,a,s)=>{for(let l of o){let u=t.nodes[l];if(!u)continue;let c=a&&u.visible&&u.opacity>0;if(u.type==="group"||u.type==="instance"){let h=O(u);r(u.clip?h.slice(1):h,c,s??(u.type==="instance"?l:null));continue}c&&cn(t,u,e,n)&&(i=s??l)}};return r(t.root,!0,null),i}function cn(t,e,n,i){let r=xt(yt(vt(t,e.id)),n,i),o=new Path2D,a=F(e);for(let s of a)s.points.length&&(o.moveTo(s.points[0].x,s.points[0].y),Y(s.points,s.closed,(l,u,c,h,w,x)=>o.bezierCurveTo(u,c,h,w,x.x,x.y)),s.closed&&o.closePath());return a.some(s=>s.closed)&&K.isPointInPath(o,r.x,r.y)?!0:(K.lineWidth=Math.max(8,Math.max(e.stroke?.width??0,...(e.paints??[]).map(s=>s.kind==="stroke"?s.width:0))+6),K.isPointInStroke(o,r.x,r.y))}var X=class extends HTMLElement{constructor(){super();m(this,"doc",null);m(this,"machine",null);m(this,"canvas",document.createElement("canvas"));m(this,"ctx",this.canvas.getContext("2d"));m(this,"images",new Map);m(this,"raf",0);m(this,"last",0);m(this,"time",0);m(this,"view",{s:1,x:0,y:0});m(this,"visible",!0);m(this,"dirty",!0);let n=this.attachShadow({mode:"open"});n.innerHTML="<style>:host{display:block;position:relative;contain:content}canvas{display:block;width:100%;height:100%;touch-action:manipulation}</style>",n.appendChild(this.canvas),this.canvas.addEventListener("pointermove",i=>this.onPointer(i,"move")),this.canvas.addEventListener("pointerdown",i=>this.onPointer(i,"down")),this.canvas.addEventListener("pointerup",i=>this.onPointer(i,"up")),this.canvas.addEventListener("pointerleave",()=>this.leave()),new ResizeObserver(()=>this.dirty=!0).observe(this),new IntersectionObserver(([i])=>this.visible=!!i?.isIntersecting).observe(this)}connectedCallback(){!this.style.aspectRatio&&this.doc&&(this.style.aspectRatio=`${this.doc.width} / ${this.doc.height}`),this.tick=this.tick.bind(this),this.raf=requestAnimationFrame(this.tick);let n=this.querySelector(\'script[type="application/anima+json"]\');n&&!this.doc&&this.load(JSON.parse(n.textContent||"{}"))}disconnectedCallback(){cancelAnimationFrame(this.raf)}attributeChangedCallback(n,i,r){n==="src"&&r&&fetch(r).then(o=>o.json()).then(o=>this.load(o),o=>console.error("anima-player:",o)),(n==="state-machine"||n==="animation")&&this.doc&&this.reset(),this.dirty=!0}load(n){this.doc=ct(n),this.style.aspectRatio||(this.style.aspectRatio=`${n.width} / ${n.height}`),Dt(this.doc,an,this.images).then(()=>this.dirty=!0),this.reset(),this.dispatchEvent(new CustomEvent("load",{detail:{name:n.name}}))}reset(){let n=this.doc,i=this.getAttribute("state-machine");this.machine=n.stateMachines?.length&&i!=="none"?new H(n,i||void 0):null,this.time=0,this.dirty=!0}setInput(n,i){this.machine?.setInput(n,i),this.dirty=!0}fire(n){this.machine?.fire(n),this.dirty=!0}get state(){return this.machine?.current.state.name??null}layout(){let n=Math.min(2,window.devicePixelRatio||1),i=this.clientWidth,r=this.clientHeight||this.clientWidth*this.doc.height/this.doc.width;(this.canvas.width!==Math.round(i*n)||this.canvas.height!==Math.round(r*n))&&(this.canvas.width=Math.round(i*n),this.canvas.height=Math.round(r*n));let a=(this.getAttribute("fit")==="cover"?Math.max:Math.min)(i/this.doc.width,r/this.doc.height);return this.view={s:a,x:(i-this.doc.width*a)/2,y:(r-this.doc.height*a)/2},n}frame(){let n=this.doc;if(this.machine)return this.machine.evaluate();let i=this.getAttribute("animation");return _(n,this.time,i||void 0)}tick(n){this.raf=requestAnimationFrame(this.tick);let i=this.last?Math.min(.1,(n-this.last)/1e3):0;if(this.last=n,!this.doc||!this.visible)return;let r=this.hasAttribute("paused"),o=!1;if(r||(this.machine?o=this.machine.advance(i):this.doc.animations.length&&(this.time+=i,o=!0)),!o&&!this.dirty)return;this.dirty=!1;let a=this.layout(),s=this.ctx;s.setTransform(1,0,0,1,0,0),s.clearRect(0,0,this.canvas.width,this.canvas.height),Pt(s,this.frame(),{scale:this.view.s*a,offsetX:this.view.x*a,offsetY:this.view.y*a,images:this.images,background:!this.hasAttribute("transparent")})}toDoc(n){let i=this.canvas.getBoundingClientRect();return{x:(n.clientX-i.left-this.view.x)/this.view.s,y:(n.clientY-i.top-this.view.y)/this.view.s}}onPointer(n,i){if(!this.machine||!this.doc)return;let r=this.toDoc(n),o=this.machine.evaluate(),a=un(o,r.x,r.y),s=this.machine.interactiveNodes(),l=u=>{let c=u;for(;c;){if(s.has(c))return!0;c=o.nodes[c]?.parent??null}return!1};if(i==="move"){this.machine.hover(a)&&(this.dirty=!0),this.canvas.style.cursor=l(a)?"pointer":"";return}a&&(this.machine.pointer(i,a),i==="up"&&this.machine.pointer("click",a),this.dirty=!0,this.dispatchEvent(new CustomEvent("statechange",{detail:{state:this.state}})))}leave(){this.machine?.hover(null)&&(this.dirty=!0)}};m(X,"observedAttributes",["src","state-machine","animation","fit","paused"]);typeof customElements<"u"&&!customElements.get("anima-player")&&customElements.define("anima-player",X);return Rt(ln);})();\n'));
+      return write(embedHtml(file2, '/* Kinetra Player 0.2.0. Based on RaveAnima by Dias Zhumagaliyev: https://dias.now. MIT License */\n"use strict";var AnimaPlayer=(()=>{var z=Object.defineProperty;var Ot=Object.getOwnPropertyDescriptor;var It=Object.getOwnPropertyNames;var Nt=Object.prototype.hasOwnProperty;var jt=(t,e,n)=>e in t?z(t,e,{enumerable:!0,configurable:!0,writable:!0,value:n}):t[e]=n;var Rt=(t,e)=>{for(var n in e)z(t,n,{get:e[n],enumerable:!0})},Lt=(t,e,n,i)=>{if(e&&typeof e=="object"||typeof e=="function")for(let r of It(e))!Nt.call(t,r)&&r!==n&&z(t,r,{get:()=>e[r],enumerable:!(i=Ot(e,r))||i.enumerable});return t};var Ft=t=>Lt(z({},"__esModule",{value:!0}),t);var m=(t,e,n)=>jt(t,typeof e!="symbol"?e+"":e,n);var yn={};Rt(yn,{AnimaPlayer:()=>X,PLAYER_VERSION:()=>dn});var Yt=/^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;function G(t){return typeof t=="string"&&Yt.test(t)}function B(t){if(!G(t))throw new Error(`Invalid colour "${t}", expected #rrggbb or #rrggbbaa`);let e=t.slice(1);e.length<=4&&(e=[...e].map(i=>i+i).join(""));let n=i=>parseInt(e.slice(i,i+2),16);return{r:n(0),g:n(2),b:n(4),a:e.length===8?n(6)/255:1}}function Xt({r:t,g:e,b:n,a:i}){let r=o=>Math.round(Math.min(255,Math.max(0,o))).toString(16).padStart(2,"0");return`#${r(t)}${r(e)}${r(n)}${i>=1?"":r(i*255)}`}function st(t,e,n){let i=B(t),r=B(e);return Xt({r:i.r+(r.r-i.r)*n,g:i.g+(r.g-i.g)*n,b:i.b+(r.b-i.b)*n,a:i.a+(r.a-i.a)*n})}function D(t){let{r:e,g:n,b:i,a:r}=B(t);return`rgba(${e}, ${n}, ${i}, ${r})`}function I(t,e){let n=t;for(let i of e.split(".")){if(n===null||typeof n!="object")return;n=n[i]}return n}function $(t,e,n){let i=e.split("."),r=t;for(let a of i.slice(0,-1)){let s=r[a];if(s===null||typeof s!="object")throw new Error(`Property path "${e}" does not exist`);r=s}let o=i[i.length-1];if(!(o in r))throw new Error(`Property path "${e}" does not exist`);r[o]=n}function J(t){return Array.isArray(t)&&t.every(e=>e&&typeof e=="object"&&"x"in e&&"outX"in e)}var at=t=>Array.isArray(t)&&t.length>0&&t.every(e=>e&&typeof e=="object"&&J(e.points));function P(t,e,n){return typeof t=="number"&&typeof e=="number"?t+(e-t)*n:G(t)&&G(e)?st(t,e,Math.min(1,Math.max(0,n))):J(t)&&J(e)&&t.length===e.length?t.map((i,r)=>{let o=e[r],a=s=>i[s]+(o[s]-i[s])*n;return{x:a("x"),y:a("y"),inX:a("inX"),inY:a("inY"),outX:a("outX"),outY:a("outY")}}):at(t)&&at(e)&&t.length===e.length?t.map((i,r)=>({closed:i.closed,points:P(i.points,e[r].points,n)})):n>=1?e:t}function N(t){return t.type==="group"?t.children:t.type==="instance"?t.children??[]:[]}var zt=t=>t.animation!==null||t.delay!==0||t.speed!==1;function S(t,e=null,n,i){let r=Object.values(t.nodes).filter(u=>u.type==="instance"&&!u.children&&(!i||u.id===i));if(!r.length)return t;let o={...t,nodes:{...t.nodes}},a=u=>{if(!u)return;let c=k(u);return c.type==="instance"&&delete c.children,c},s=(u,c,h)=>{u.children=[];let w=c.look(u.source);if(w?.type!=="group"||h.includes(u.source))return;u.clip=w.clip;let x=Bt(u,c),v=(g,C)=>{let d=x.look(g);if(!d)return null;let p=d.type==="group"?d.children:[];d.id=`${u.id}_${g}`,d.parent=C;let b=Object.entries(u.overrides[g]??{});for(let[y,A]of b)try{$(d,y,k(A))}catch{}return o.nodes[d.id]=d,n?.set(d.id,{source:g,timed:x.timed,fixed:b.map(([y])=>y)}),d.type==="group"?d.children=p.map(y=>v(y,d.id)).filter(y=>!!y):d.type==="instance"&&s(d,x,[...h,u.source]),d.id};u.children=w.children.map(g=>v(g,u.id)).filter(g=>!!g)},l={look:u=>a(t.nodes[u]),clock:e,timed:!1};for(let u of r){let c=a(u);o.nodes[c.id]=c,s(c,l,[])}return o}function Bt(t,e){if(!zt(t))return e;let n=e.clock;if(!n)return{...e,timed:!0};let i=t.animation!==null?n.rest.animations.find(s=>s.id===t.animation)??null:null,r=i??n.anim,o=((i?n.wall??n.time:n.time)-t.delay)*t.speed,a=r?j(r,o):0;return{timed:!0,clock:{rest:n.rest,anim:r,time:o},look:s=>{let l=n.rest.nodes[s];if(!l)return;let u=k(l);u.type==="instance"&&delete u.children;for(let c of r?.tracks??[]){if(c.nodeId!==s)continue;let h=R(c.keys,a);if(h!==void 0)try{$(u,c.prop,k(h))}catch{}}return u}}}function ct(t){return[{kind:"fill",paint:t.fill},...t.stroke?[{kind:"stroke",...t.stroke}]:[],...t.paints??[]]}var L={trimStart:0,trimEnd:1,trimOffset:0},_t={group:{children:[],clip:!1,component:!1},instance:{source:"",animation:null,delay:0,speed:1,overrides:{}},rect:{width:200,height:200,cornerRadius:0,...L},ellipse:{width:200,height:200,...L},polygon:{radius:100,sides:6,...L},star:{radius:100,innerRadius:50,points:5,...L},path:{points:[],closed:!0,subpaths:[],fillRule:"nonzero",...L},text:{text:"Text",fontFamily:"SF Pro Display",fontSize:64,fontWeight:600,lineHeight:1.2,letterSpacing:0,align:"center"},image:{src:"",width:400,height:300}},Ut={visible:!0,locked:!1,opacity:1,blur:0,shadow:null,paints:[]};function lt(t){t.artboards??(t.artboards=[]),ut(t);for(let e of t.artboards)e.content&&ut(e.content);return t}function ut(t){t.stateMachines??(t.stateMachines=[]);for(let e of Object.values(t.nodes)){let n=e;for(let[i,r]of Object.entries({...Ut,..._t[e.type]}))i in n||(n[i]=structuredClone(r));e.stroke&&(e.stroke={...e.stroke,dash:e.stroke.dash??[],dashOffset:e.stroke.dashOffset??0})}}function mt(t,e){let n=e??t.activeAnimation,i=t.animations.find(r=>r.id===n||r.name===n);if(!i)throw new Error(n?`Animation "${n}" not found`:"Document has no active animation, run anim.new first");return i}function k(t){return structuredClone(t)}var ft={easeIn:[.42,0,1,1],easeOut:[0,0,.58,1],easeInOut:[.42,0,.58,1],backIn:[.36,0,.66,-.56],backOut:[.34,1.56,.64,1],backInOut:[.68,-.6,.32,1.6]},On=["linear","hold",...Object.keys(ft)];function Kt(t){return t==="hold"?null:t==="linear"?[0,0,1,1]:typeof t=="string"?ft[t]:t.cubic}function U(t,e,n){let i=1-n;return 3*i*i*n*t+3*i*n*n*e+n*n*n}function Wt(t,e,n){let i=1-n;return 3*i*i*t+6*i*n*(e-t)+3*n*n*(1-e)}function Ht(t,e,n,i,r){if(r<=0)return 0;if(r>=1)return 1;let o=r;for(let l=0;l<8;l++){let u=U(t,n,o)-r;if(Math.abs(u)<1e-6)return U(e,i,o);let c=Wt(t,n,o);if(Math.abs(c)<1e-6)break;o-=u/c}let a=0,s=1;o=r;for(let l=0;l<40;l++){let u=U(t,n,o);if(Math.abs(u-r)<1e-7)break;u<r?a=o:s=o,o=(a+s)/2}return U(e,i,o)}function ht(t,e){let n=Kt(t);return n?t==="linear"?e:Ht(n[0],n[1],n[2],n[3],e):e>=1?1:0}function j(t,e){let n=t.duration;if(n<=0)return 0;if(t.loop==="none")return Math.min(Math.max(e,0),n);if(e>=0&&e<n)return e;if(t.loop==="loop")return(e%n+n)%n;let i=(e%(2*n)+2*n)%(2*n);return i<=n?i:2*n-i}function R(t,e){if(t.length===0)return;let n=t[0];if(e<=n.time)return n.value;for(let i=0;i<t.length-1;i++){let r=t[i],o=t[i+1];if(e<o.time){let a=o.time-r.time,s=a<=0?1:(e-r.time)/a;return P(r.value,o.value,ht(r.ease,s))}}return t[t.length-1].value}function _(t,e,n){let i=k(t);if(t.animations.length===0||n===void 0&&!t.activeAnimation)return S(i,{rest:t,anim:null,time:e});let r=mt(t,n),o=j(r,e);for(let a of r.tracks)Jt(i,a,o);return S(i,{rest:t,anim:r,time:r.loop==="pingpong"?e:o})}function Jt(t,e,n){let i=t.nodes[e.nodeId];if(!i)return;let r=R(e.keys,n);if(r!==void 0)try{$(i,e.prop,k(r))}catch{}}var Vt=["width","height","background","nodes","root","animations","activeAnimation","stateMachines"],Zt={id:"b0",name:"Artboard 1"},Qt=t=>Object.fromEntries(Vt.map(e=>[e,t[e]]));function qt(t){return t.artboards.length?t.artboards:[{...Zt,content:null}]}function tn(t,e){let n=qt(t),i=n.find(r=>r.id===e)??n.find(r=>r.name===e);if(!i)throw new Error(`artboard: no artboard "${e}". Available: ${n.map(r=>`${r.id} "${r.name}"`).join(", ")}`);return i}function dt(t,e){if(e===void 0)return t;let n=tn(t,e);return n.content?{...t,...n.content,artboards:t.artboards.map(i=>i===n?{...i,content:null}:i.content?i:{...i,content:Qt(t)})}:t}var xt=[1,0,0,1,0,0];function nn(t,e){return[t[0]*e[0]+t[2]*e[1],t[1]*e[0]+t[3]*e[1],t[0]*e[2]+t[2]*e[3],t[1]*e[2]+t[3]*e[3],t[0]*e[4]+t[2]*e[5]+t[4],t[1]*e[4]+t[3]*e[5]+t[5]]}function vt(t){let e=t[0]*t[3]-t[1]*t[2];if(Math.abs(e)<1e-12)return[...xt];let n=1/e;return[t[3]*n,-t[1]*n,-t[2]*n,t[0]*n,(t[2]*t[5]-t[3]*t[4])*n,(t[1]*t[4]-t[0]*t[5])*n]}function wt(t,e,n){return{x:t[0]*e+t[2]*n+t[4],y:t[1]*e+t[3]*n+t[5]}}function K(t){let e=t.rotation*Math.PI/180,n=Math.cos(e),i=Math.sin(e),r=n*t.scaleX,o=i*t.scaleX,a=-i*t.scaleY,s=n*t.scaleY;return[r,o,a,s,t.x-r*t.originX-a*t.originY,t.y-o*t.originX-s*t.originY]}function kt(t,e){let n=[],i=t.nodes[e];for(;i;)n.unshift(i),i=i.parent?t.nodes[i.parent]:void 0;return n.reduce((r,o)=>nn(r,K(o.transform)),[...xt])}var V=.5522847498;function f(t,e,n=0,i=0,r=0,o=0){return{x:t,y:e,inX:n,inY:i,outX:r,outY:o}}function en(t){switch(t.type){case"path":return{points:t.points,closed:t.closed};case"ellipse":{let e=t.width/2,n=t.height/2,i=e*V,r=n*V;return{closed:!0,points:[f(0,-n,-i,0,i,0),f(e,0,0,-r,0,r),f(0,n,i,0,-i,0),f(-e,0,0,r,0,-r)]}}case"rect":{let e=t.width/2,n=t.height/2,i=Math.max(0,Math.min(t.cornerRadius,e,n));if(i===0)return{closed:!0,points:[f(-e,-n),f(e,-n),f(e,n),f(-e,n)]};let r=i*V;return{closed:!0,points:[f(-e+i,-n,-r,0,0,0),f(e-i,-n,0,0,r,0),f(e,-n+i,0,-r,0,0),f(e,n-i,0,0,0,r),f(e-i,n,r,0,0,0),f(-e+i,n,0,0,-r,0),f(-e,n-i,0,r,0,0),f(-e,-n+i,0,0,0,-r)]}}case"polygon":{let e=Math.max(3,Math.round(t.sides));return{closed:!0,points:Array.from({length:e},(n,i)=>{let r=-Math.PI/2+i*2*Math.PI/e;return f(Math.cos(r)*t.radius,Math.sin(r)*t.radius)})}}case"star":{let e=Math.max(2,Math.round(t.points));return{closed:!0,points:Array.from({length:e*2},(n,i)=>{let r=-Math.PI/2+i*Math.PI/e,o=i%2===0?t.radius:t.innerRadius;return f(Math.cos(r)*o,Math.sin(r)*o)})}}}}var At=(t,e,n)=>{let i=Number(/(\\d+(?:\\.\\d+)?)px/.exec(e)?.[1]??16);return t.length*(i*.56+n)};function $t(t){At=t}function Q(t){return`${t.fontWeight} ${t.fontSize}px ${/[\\s,]/.test(t.fontFamily)&&!t.fontFamily.includes(",")?`"${t.fontFamily}"`:t.fontFamily}`}function q(t){let e=Q(t),n=t.text.split(`\n`),i=t.fontSize*t.lineHeight,r=n.map(s=>At(s,e,t.letterSpacing)),o=Math.max(0,...r),a=n.length*i;return{width:o,height:a,lines:n.map((s,l)=>({text:s,width:r[l],x:t.align==="left"?-o/2:t.align==="right"?o/2:0,y:-a/2+i*(l+.5)}))}}function pt(t,e){return{closed:!0,points:[f(-t/2,-e/2),f(t/2,-e/2),f(t/2,e/2),f(-t/2,e/2)]}}function F(t){if(t.type==="group"||t.type==="instance")return[];if(t.type==="image")return[pt(t.width,t.height)];if(t.type==="text"){let n=q(t);return[pt(n.width,n.height)]}let e=en(t);return t.type==="path"?[e,...t.subpaths??[]]:[e]}function Y(t,e,n){let i=t.length,r=e?i:i-1;for(let o=0;o<r;o++){let a=t[o],s=t[(o+1)%i];n(a,a.x+a.outX,a.y+a.outY,s.x+s.inX,s.y+s.inY,s)}}function bt(t,e,n,i,r){let o=1-r;return o*o*o*t+3*o*o*r*e+3*o*r*r*n+r*r*r*i}function gt(t){let e=[];return Y(t.points,t.closed,(n,i,r,o,a,s)=>e.push({x0:n.x,y0:n.y,c1x:i,c1y:r,c2x:o,c2y:a,x1:s.x,y1:s.y})),e}var Z=24;function rn(t){let e=[0],n=t.x0,i=t.y0,r=0;for(let o=1;o<=Z;o++){let a=o/Z,s=bt(t.x0,t.c1x,t.c2x,t.x1,a),l=bt(t.y0,t.c1y,t.c2y,t.y1,a);r+=Math.hypot(s-n,l-i),e.push(r),n=s,i=l}return e}function yt(t,e){let n=t[t.length-1];if(e<=0||n===0)return 0;if(e>=n)return 1;let i=1;for(;t[i]<e;)i++;let r=t[i-1],o=t[i];return(i-1+(e-r)/(o-r||1))/Z}function on(t,e,n){let r=(p=>{let b=1-p,y=b*t.x0+p*t.c1x,A=b*t.y0+p*t.c1y,M=b*t.c1x+p*t.c2x,E=b*t.c1y+p*t.c2y,T=b*t.c2x+p*t.x1,O=b*t.c2y+p*t.y1,et=b*y+p*M,it=b*A+p*E,rt=b*M+p*T,ot=b*E+p*O;return{ax:y,ay:A,cx:T,cy:O,dx:et,dy:it,ex:rt,ey:ot,x:b*et+p*rt,y:b*it+p*ot}})(e),o={x0:r.x,y0:r.y,c1x:r.ex,c1y:r.ey,c2x:r.cx,c2y:r.cy,x1:t.x1,y1:t.y1},a=e>=1?0:(n-e)/(1-e),s=1-a,l=s*o.x0+a*o.c1x,u=s*o.y0+a*o.c1y,c=s*o.c1x+a*o.c2x,h=s*o.c1y+a*o.c2y,w=s*o.c2x+a*o.x1,x=s*o.c2y+a*o.y1,v=s*l+a*c,g=s*u+a*h,C=s*c+a*w,d=s*h+a*x;return{x0:o.x0,y0:o.y0,c1x:l,c1y:u,c2x:v,c2y:g,x1:s*v+a*C,y1:s*g+a*d}}function St(t,e,n,i){let r=[],o=Math.min(e,n),a=Math.max(e,n);if(a-o>=1-1e-9&&i%1===0)return t.map(gt);if(a-o<=1e-9)return[];o+=i,a+=i;let s=Math.floor(o);o-=s,a-=s;let l=a<=1?[[o,a]]:[[o,1],[0,a-1]];for(let u of t){let c=gt(u),h=c.map(rn),w=h.map(v=>v[v.length-1]),x=w.reduce((v,g)=>v+g,0);if(x!==0)for(let[v,g]of l){let C=v*x,d=g*x,p=[],b=0;c.forEach((y,A)=>{let M=b,E=b+w[A];if(b=E,E<=C||M>=d)return;let T=yt(h[A],Math.max(0,C-M)),O=yt(h[A],Math.min(w[A],d-M));p.push(T<=0&&O>=1?y:on(y,T,O))}),p.length&&r.push(p)}}return r}function sn(t,e){switch(e.type){case"none":return null;case"solid":return D(e.color);case"linear":{let n=t.createLinearGradient(e.from.x,e.from.y,e.to.x,e.to.y);for(let i of e.stops)n.addColorStop(Math.min(1,Math.max(0,i.offset)),D(i.color));return n}case"radial":{let n=t.createRadialGradient(e.center.x,e.center.y,0,e.center.x,e.center.y,Math.max(1e-4,e.radius));for(let i of e.stops)n.addColorStop(Math.min(1,Math.max(0,i.offset)),D(i.color));return n}}}function an(t,e){let n=t.getTransform?.();return n&&Math.sqrt(Math.abs(n.a*n.d-n.b*n.c))||e}function Ct(t,e){for(let{points:n,closed:i}of e)n.length&&(t.moveTo(n[0].x,n[0].y),Y(n,i,(r,o,a,s,l,u)=>t.bezierCurveTo(o,a,s,l,u.x,u.y)),i&&t.closePath())}function un(t,e){for(let n of e){t.moveTo(n[0].x0,n[0].y0);for(let i of n)t.bezierCurveTo(i.c1x,i.c1y,i.c2x,i.c2y,i.x1,i.y1)}}function cn(t){return"trimStart"in t&&(t.trimStart>0||t.trimEnd<1||(t.trimOffset??0)%1!==0)}function Mt(t,e,n){e.blur>0&&"filter"in t&&(t.filter=`blur(${e.blur*n}px)`),e.shadow&&(t.shadowColor=D(e.shadow.color),t.shadowBlur=e.shadow.blur*n,t.shadowOffsetX=e.shadow.x*n,t.shadowOffsetY=e.shadow.y*n)}function ln(t,e,n){t.strokeStyle=n,t.lineWidth=e.width,t.lineJoin=e.join,t.lineCap=e.cap,t.setLineDash(e.dash?.some(i=>i>0)?e.dash:[]),t.lineDashOffset=e.dashOffset??0}function Pt(t){"filter"in t&&(t.filter="none"),t.shadowColor="rgba(0,0,0,0)",t.shadowBlur=0,t.shadowOffsetX=0,t.shadowOffsetY=0}function Dt(t,e,n,i){for(let r of ct(e)){if(r.kind==="stroke"&&!(r.width>0))continue;let o=sn(t,r.paint);o!==null&&(r.kind==="stroke"?ln(t,r,o):t.fillStyle=o,i(r)!==!1&&e.shadow&&(Pt(t),e.blur>0&&"filter"in t&&(t.filter=`blur(${e.blur*n}px)`)))}}function tt(t,e,n,i,r){if(!n.visible||n.opacity<=0)return;t.save(),t.transform(...K(n.transform));let o=an(t,r.scale??1),a=i*Math.min(1,Math.max(0,n.opacity));if(n.type==="group"||n.type==="instance"){let s=N(n);if(n.clip&&s.length>1){let u=e.nodes[s[0]];u&&u.type!=="group"&&u.type!=="instance"&&(t.save(),t.transform(...K(u.transform)),t.beginPath(),Ct(t,F(u)),t.restore(),t.clip(u.type==="path"?u.fillRule:"nonzero")),s=s.slice(1)}let l=n.blur>0||n.shadow;for(let u of s){let c=e.nodes[u];c&&(l?(t.save(),Mt(t,n,o),tt(t,e,c,a,r),t.restore()):tt(t,e,c,a,r))}t.restore();return}if(t.globalAlpha=a,Mt(t,n,o),n.type==="image"){let s=r.images?.get(n.src);s?t.drawImage(s,-n.width/2,-n.height/2,n.width,n.height):(t.fillStyle="rgba(10,10,11,0.06)",t.fillRect(-n.width/2,-n.height/2,n.width,n.height))}else if(n.type==="text"){let s=q(n);t.font=Q(n),t.textAlign=n.align,t.textBaseline="middle","letterSpacing"in t&&(t.letterSpacing=`${n.letterSpacing}px`),Dt(t,n,o,l=>{for(let u of s.lines)l.kind==="fill"?t.fillText(u.text,u.x,u.y):t.strokeText(u.text,u.x,u.y)})}else{let s=F(n),l=cn(n),u=s.some(c=>c.closed);t.beginPath(),l?un(t,St(s,n.trimStart,n.trimEnd,n.trimOffset)):Ct(t,s),Dt(t,n,o,c=>(c.kind==="stroke"?t.stroke():u&&t.fill(n.type==="path"?n.fillRule:"nonzero"),c.kind==="stroke"||u))}t.restore()}function Et(t,e,n={}){e=S(e);let i=n.scale??1;t.save(),t.setTransform(i,0,0,i,n.offsetX??0,n.offsetY??0),t.globalAlpha=1,Pt(t),n.background!==!1&&(t.fillStyle=D(e.background),t.fillRect(0,0,e.width,e.height));for(let r of e.root){let o=e.nodes[r];o&&tt(t,e,o,1,n)}t.restore()}function mn(t){return[...new Set(Object.values(t.nodes).flatMap(e=>e.type==="image"&&e.src?[e.src]:[]))]}async function Tt(t,e,n=new Map){return await Promise.all(mn(t).filter(i=>!n.has(i)).map(async i=>{try{n.set(i,await e(i))}catch{}})),n}function fn(t,e){let n=e?t.stateMachines.find(i=>i.id===e||i.name===e):t.stateMachines[0];if(!n)throw new Error(e?`State machine "${e}" not found`:"Document has no state machine, run sm.new first");return n}function hn(t,e,n,i=1){for(let r of e.tracks){let o=t.nodes[r.nodeId];if(!o)continue;let a=R(r.keys,n);if(a!==void 0)try{$(o,r.prop,i>=1?k(a):P(I(o,r.prop),a,i))}catch{}}}var W=class{constructor(e,n){m(this,"doc",e);m(this,"sm");m(this,"inputs",new Map);m(this,"fired",new Set);m(this,"hovered",null);m(this,"current");m(this,"previous",null);m(this,"mixTime",0);m(this,"wall",0);m(this,"mixDuration",0);m(this,"history",[]);this.sm=fn(e,n);for(let r of this.sm.inputs)this.inputs.set(r.name,r.type==="trigger"?!1:r.value);let i=this.sm.states.find(r=>r.id===this.sm.initial)??this.sm.states[0];if(!i)throw new Error(`State machine "${this.sm.name}" has no states`);this.current={state:i,time:0},this.history.push(i.name),this.settle()}input(e){let n=this.sm.inputs.find(i=>i.name===e);if(!n)throw new Error(`Unknown input "${e}" (inputs: ${this.sm.inputs.map(i=>i.name).join(", ")||"none"})`);return n}setInput(e,n){let i=this.input(e);if(i.type==="trigger")return this.fire(e);this.inputs.set(e,i.type==="bool"?!!n:Number(n)),this.settle()}fire(e){let n=this.input(e);if(n.type!=="trigger")throw new Error(`"${e}" is a ${n.type} input; use setInput`);this.fired.add(e),this.settle()}anim(e){return e.animation?this.doc.animations.find(n=>n.id===e.animation)??null:null}progress(e){let n=this.anim(e.state);return!n||n.duration<=0?1:e.time/n.duration}holds(e){let n=this.inputs.get(e.input);if(e.op==="fired")return this.fired.has(e.input);let i=e.value??!0;switch(e.op){case"==":return n===i;case"!=":return n!==i;case">":return Number(n)>Number(i);case"<":return Number(n)<Number(i);case">=":return Number(n)>=Number(i);case"<=":return Number(n)<=Number(i)}}pick(){let e=this.current.state.id;for(let n of this.sm.transitions)if(!(n.from!==e&&!(n.from==="any"&&n.to!==e))&&!(n.exitTime!==null&&this.progress(this.current)<n.exitTime)&&!(!n.conditions.length&&n.exitTime===null)&&n.conditions.every(i=>this.holds(i)))return n;return null}settle(){for(let e=0;e<8;e++){let n=this.pick();if(!n)break;let i=this.sm.states.find(r=>r.id===n.to);if(!i)break;this.previous=n.duration>0?this.current:null,this.mixDuration=n.duration,this.mixTime=0,this.current={state:i,time:0},this.history.push(i.name)}this.fired.clear()}advance(e){let n=i=>i.time+=e*(i.state.speed||1);return this.wall+=e,n(this.current),this.previous&&(n(this.previous),this.mixTime+=e,this.mixTime>=this.mixDuration&&(this.previous=null)),this.settle(),!this.isSettled()}isSettled(){if(this.previous||Object.values(this.doc.nodes).some(n=>n.type==="instance"&&n.animation!==null))return!1;let e=this.anim(this.current.state);return!e||!e.tracks.length?!0:e.loop==="none"&&this.current.time>=e.duration}evaluate(){let e=s=>{let l=k(this.doc),u=this.anim(s.state);return u&&hn(l,u,j(u,s.time)),{out:l,a:u}},n=e(this.current),i=()=>S(n.out,{rest:this.doc,anim:n.a,time:this.current.time,wall:this.wall});if(!this.previous)return i();let r=e(this.previous),o=Math.min(1,this.mixTime/(this.mixDuration||1)),a=new Set([...r.a?.tracks??[],...n.a?.tracks??[]].map(s=>`${s.nodeId}\\0${s.prop}`));for(let s of a){let[l,u]=s.split("\\0"),c=r.out.nodes[l],h=n.out.nodes[l];if(!(!c||!h))try{$(h,u,P(I(c,u),I(h,u),o))}catch{}}return i()}pointer(e,n){return n?this.dispatch(e,this.chain(n)):!1}hover(e){if(e===this.hovered)return!1;let n=this.chain(this.hovered),i=this.chain(e);return this.hovered=e,this.dispatch("leave",new Set([...n].filter(r=>!i.has(r)))),this.dispatch("enter",new Set([...i].filter(r=>!n.has(r)))),!0}chain(e){let n=new Set;for(let i=e;i;i=this.doc.nodes[i]?.parent??null)n.add(i);return n}dispatch(e,n){let i=!1;for(let r of this.sm.listeners){if(r.event!==e||!n.has(r.nodeId))continue;i=!0;let o=this.sm.inputs.find(a=>a.name===r.input);o&&(r.action==="fire"||o.type==="trigger"?this.fired.add(r.input):r.action==="toggle"?this.inputs.set(r.input,!this.inputs.get(r.input)):this.inputs.set(r.input,o.type==="bool"?!!r.value:Number(r.value??0)))}return i&&this.settle(),i}interactiveNodes(){return new Set(this.sm.listeners.map(e=>e.nodeId))}};var dn="0.2.0",nt=typeof document<"u"?document.createElement("canvas").getContext("2d"):null;nt&&$t((t,e,n)=>(nt.font=e,nt.measureText(t).width+Math.max(0,t.length-1)*n));function pn(t){return new Promise((e,n)=>{let i=new Image;i.crossOrigin="anonymous",i.onload=()=>e(i),i.onerror=n,i.src=t})}var H=typeof document<"u"?document.createElement("canvas").getContext("2d"):null;function bn(t,e,n){if(!H)return null;let i=null,r=(o,a,s)=>{for(let l of o){let u=t.nodes[l];if(!u)continue;let c=a&&u.visible&&u.opacity>0;if(u.type==="group"||u.type==="instance"){let h=N(u);r(u.clip?h.slice(1):h,c,s??(u.type==="instance"?l:null));continue}c&&gn(t,u,e,n)&&(i=s??l)}};return r(t.root,!0,null),i}function gn(t,e,n,i){let r=wt(vt(kt(t,e.id)),n,i),o=new Path2D,a=F(e);for(let s of a)s.points.length&&(o.moveTo(s.points[0].x,s.points[0].y),Y(s.points,s.closed,(l,u,c,h,w,x)=>o.bezierCurveTo(u,c,h,w,x.x,x.y)),s.closed&&o.closePath());return a.some(s=>s.closed)&&H.isPointInPath(o,r.x,r.y)?!0:(H.lineWidth=Math.max(8,Math.max(e.stroke?.width??0,...(e.paints??[]).map(s=>s.kind==="stroke"?s.width:0))+6),H.isPointInStroke(o,r.x,r.y))}var X=class extends HTMLElement{constructor(){super();m(this,"doc",null);m(this,"file",null);m(this,"machine",null);m(this,"canvas",document.createElement("canvas"));m(this,"ctx",this.canvas.getContext("2d"));m(this,"images",new Map);m(this,"raf",0);m(this,"last",0);m(this,"time",0);m(this,"view",{s:1,x:0,y:0});m(this,"visible",!0);m(this,"dirty",!0);m(this,"ratio","");let n=this.attachShadow({mode:"open"});n.innerHTML="<style>:host{display:block;position:relative;contain:content}canvas{display:block;width:100%;height:100%;touch-action:manipulation}</style>",n.appendChild(this.canvas),this.canvas.addEventListener("pointermove",i=>this.onPointer(i,"move")),this.canvas.addEventListener("pointerdown",i=>this.onPointer(i,"down")),this.canvas.addEventListener("pointerup",i=>this.onPointer(i,"up")),this.canvas.addEventListener("pointerleave",()=>this.leave()),new ResizeObserver(()=>this.dirty=!0).observe(this),new IntersectionObserver(([i])=>this.visible=!!i?.isIntersecting).observe(this)}connectedCallback(){!this.style.aspectRatio&&this.doc&&(this.style.aspectRatio=`${this.doc.width} / ${this.doc.height}`),this.tick=this.tick.bind(this),this.raf=requestAnimationFrame(this.tick);let n=this.querySelector(\'script[type="application/anima+json"]\');n&&!this.doc&&this.load(JSON.parse(n.textContent||"{}"))}disconnectedCallback(){cancelAnimationFrame(this.raf)}attributeChangedCallback(n,i,r){n==="src"&&r&&fetch(r).then(o=>o.json()).then(o=>this.load(o),o=>console.error("anima-player:",o)),n==="artboard"&&this.file&&this.show(),(n==="state-machine"||n==="animation")&&this.doc&&this.reset(),this.dirty=!0}load(n){this.file=lt(n),this.show(),this.dispatchEvent(new CustomEvent("load",{detail:{name:n.name}}))}show(){let n=this.file;try{n=dt(n,this.getAttribute("artboard")||void 0)}catch(i){console.error("anima-player:",i.message)}this.doc=n,(!this.style.aspectRatio||this.style.aspectRatio===this.ratio)&&(this.style.aspectRatio=`${n.width} / ${n.height}`,this.ratio=this.style.aspectRatio),Tt(this.doc,pn,this.images).then(()=>this.dirty=!0),this.reset()}reset(){let n=this.doc,i=this.getAttribute("state-machine");this.machine=n.stateMachines?.length&&i!=="none"?new W(n,i||void 0):null,this.time=0,this.dirty=!0}setInput(n,i){this.machine?.setInput(n,i),this.dirty=!0}fire(n){this.machine?.fire(n),this.dirty=!0}get state(){return this.machine?.current.state.name??null}layout(){let n=Math.min(2,window.devicePixelRatio||1),i=this.clientWidth,r=this.clientHeight||this.clientWidth*this.doc.height/this.doc.width;(this.canvas.width!==Math.round(i*n)||this.canvas.height!==Math.round(r*n))&&(this.canvas.width=Math.round(i*n),this.canvas.height=Math.round(r*n));let a=(this.getAttribute("fit")==="cover"?Math.max:Math.min)(i/this.doc.width,r/this.doc.height);return this.view={s:a,x:(i-this.doc.width*a)/2,y:(r-this.doc.height*a)/2},n}frame(){let n=this.doc;if(this.machine)return this.machine.evaluate();let i=this.getAttribute("animation");return _(n,this.time,i||void 0)}tick(n){this.raf=requestAnimationFrame(this.tick);let i=this.last?Math.min(.1,(n-this.last)/1e3):0;if(this.last=n,!this.doc||!this.visible)return;let r=this.hasAttribute("paused"),o=!1;if(r||(this.machine?o=this.machine.advance(i):this.doc.animations.length&&(this.time+=i,o=!0)),!o&&!this.dirty)return;this.dirty=!1;let a=this.layout(),s=this.ctx;s.setTransform(1,0,0,1,0,0),s.clearRect(0,0,this.canvas.width,this.canvas.height),Et(s,this.frame(),{scale:this.view.s*a,offsetX:this.view.x*a,offsetY:this.view.y*a,images:this.images,background:!this.hasAttribute("transparent")})}toDoc(n){let i=this.canvas.getBoundingClientRect();return{x:(n.clientX-i.left-this.view.x)/this.view.s,y:(n.clientY-i.top-this.view.y)/this.view.s}}onPointer(n,i){if(!this.machine||!this.doc)return;let r=this.toDoc(n),o=this.machine.evaluate(),a=bn(o,r.x,r.y),s=this.machine.interactiveNodes(),l=u=>{let c=u;for(;c;){if(s.has(c))return!0;c=o.nodes[c]?.parent??null}return!1};if(i==="move"){this.machine.hover(a)&&(this.dirty=!0),this.canvas.style.cursor=l(a)?"pointer":"";return}a&&(this.machine.pointer(i,a),i==="up"&&this.machine.pointer("click",a),this.dirty=!0,this.dispatchEvent(new CustomEvent("statechange",{detail:{state:this.state}})))}leave(){this.machine?.hover(null)&&(this.dirty=!0)}};m(X,"observedAttributes",["src","artboard","state-machine","animation","fit","paused"]);typeof customElements<"u"&&!customElements.get("anima-player")&&customElements.define("anima-player",X);return Ft(yn);})();\n', { artboard: opts.artboard }));
     case "png":
       return write(await renderPng(doc, { time: opts.time, animation: opts.animation, scale: opts.scale }));
     default: {
@@ -42785,6 +42985,7 @@ var StdioServerTransport = class {
 var text = (v) => ({
   content: [{ type: "text", text: typeof v === "string" ? v : JSON.stringify(v, null, 1) }]
 });
+var Board = external_exports.string().optional().describe("Artboard id or name. Default: the open one");
 function buildServer({ backend, roots = [homedir4()] }) {
   const server = new McpServer({ name: "anima", version: ANIMA_VERSION });
   const registry2 = createEditor();
@@ -42919,6 +43120,7 @@ Mode: ${backend.kind === "live" ? "live (driving the open Kinetra window)" : "he
         path: external_exports.string().describe("Absolute output path"),
         time: external_exports.number().optional(),
         animation: external_exports.string().optional(),
+        artboard: Board,
         scale: external_exports.number().positive().max(8).optional(),
         fps: external_exports.number().int().min(1).max(120).optional(),
         from: external_exports.number().min(0).optional().describe("Video formats: start of the part to export, seconds"),
@@ -42930,7 +43132,7 @@ Mode: ${backend.kind === "live" ? "live (driving the open Kinetra window)" : "he
       const doc = await backend.document();
       const out = await exportTo(doc, safePath(path), opts);
       if (out.format !== "lottie") return text(out);
-      const r = await backend.execute("export.lottie", { animation: opts.animation });
+      const r = await backend.execute("export.lottie", { animation: opts.animation, artboard: opts.artboard });
       return text({ ...out, warnings: r.warnings });
     })
   );
@@ -42939,10 +43141,10 @@ Mode: ${backend.kind === "live" ? "live (driving the open Kinetra window)" : "he
     {
       title: "Look at a frame",
       description: "PNG of the artboard at `time` seconds (animation applied). Use it to check your work.",
-      inputSchema: { time: external_exports.number().default(0), animation: external_exports.string().optional(), maxSize: external_exports.number().int().min(64).max(2048).default(768) }
+      inputSchema: { time: external_exports.number().default(0), animation: external_exports.string().optional(), artboard: Board, maxSize: external_exports.number().int().min(64).max(2048).default(768) }
     },
-    guard(async ({ time: time3, animation, maxSize }) => {
-      const png = await renderPng(await backend.document(), { time: time3, animation, maxSize });
+    guard(async ({ time: time3, animation, artboard, maxSize }) => {
+      const png = await renderPng(withArtboard(await backend.document(), artboard), { time: time3, animation, maxSize });
       return { content: [{ type: "image", data: png.toString("base64"), mimeType: "image/png" }] };
     })
   );
@@ -42951,10 +43153,10 @@ Mode: ${backend.kind === "live" ? "live (driving the open Kinetra window)" : "he
     {
       title: "Look at the motion",
       description: "One PNG grid of frames across the animation, each labelled with its time. mode 'even' spaces them evenly; 'keys' samples keyframe times and midpoints so short events (blinks, hits) are never missed. The fastest way to judge an animation.",
-      inputSchema: { frames: external_exports.number().int().min(2).max(36).default(8), animation: external_exports.string().optional(), cell: external_exports.number().int().min(96).max(640).default(280), mode: external_exports.enum(["even", "keys"]).default("even") }
+      inputSchema: { frames: external_exports.number().int().min(2).max(36).default(8), animation: external_exports.string().optional(), artboard: Board, cell: external_exports.number().int().min(96).max(640).default(280), mode: external_exports.enum(["even", "keys"]).default("even") }
     },
-    guard(async ({ frames, animation, cell, mode }) => {
-      const png = await renderContactSheet(await backend.document(), { frames, animation, cell, mode });
+    guard(async ({ frames, animation, artboard, cell, mode }) => {
+      const png = await renderContactSheet(withArtboard(await backend.document(), artboard), { frames, animation, cell, mode });
       return { content: [{ type: "image", data: png.toString("base64"), mimeType: "image/png" }] };
     })
   );
@@ -43025,10 +43227,10 @@ Usage ("anima" is an alias of "kinetra"):
   kinetra inspect <file.anima>
   kinetra run <file.anima> <command> [json-params]      run one command and save the file
   kinetra batch <file.anima> <steps.json | ->           run [{command, params}] as one step and save
-  kinetra export <file.anima> <out> [--time s] [--scale n] [--fps n] [--from s] [--to s] [--loops n]
+  kinetra export <file.anima> <out> [--time s] [--scale n] [--fps n] [--from s] [--to s] [--loops n] [--artboard name]
                                                           out: .json (Lottie) .html (interactive) .svg .png .mp4 .webm .mov .gif .anima
   kinetra export <lottie.json> <out>                      Lottie files (.lottie too) work as input for export, inspect and sheet
-  kinetra sheet <file.anima> <out.png> [--frames 8] [--keys]
+  kinetra sheet <file.anima> <out.png> [--frames 8] [--keys] [--artboard name]
                                                           contact sheet (--keys: sample around keyframes)
   kinetra commands [--filter text] [--json]
   kinetra guide                                         primer for agents
@@ -43083,10 +43285,11 @@ async function main2(argv = process.argv.slice(2)) {
       root: { type: "string", multiple: true },
       global: { type: "boolean" },
       dir: { type: "string" },
-      seconds: { type: "string" }
+      seconds: { type: "string" },
+      artboard: { type: "string" }
     }
   });
-  const open2 = (file2) => {
+  const open3 = (file2) => {
     const warnings = [];
     const doc = openAny(file2, warnings);
     for (const w of warnings) process.stderr.write(`Lottie import: ${w}
@@ -43106,7 +43309,7 @@ ${ATTRIBUTION}`);
       return print({ created: file2 });
     }
     case "inspect": {
-      const ed = createEditor(open2(rest[0] ?? fail("inspect: missing file")));
+      const ed = createEditor(open3(rest[0] ?? fail("inspect: missing file")));
       return print(ed.execute("doc.inspect"));
     }
     case "run": {
@@ -43131,12 +43334,12 @@ ${ATTRIBUTION}`);
     case "export": {
       const [file2, out] = rest;
       if (!file2 || !out) fail("export: usage kinetra export <file.anima> <out>");
-      return print(await exportTo(open2(file2), out, { time: num2(o.time), scale: num2(o.scale), fps: num2(o.fps), from: num2(o.from), to: num2(o.to), loops: num2(o.loops) }));
+      return print(await exportTo(open3(file2), out, { artboard: o.artboard, time: num2(o.time), scale: num2(o.scale), fps: num2(o.fps), from: num2(o.from), to: num2(o.to), loops: num2(o.loops) }));
     }
     case "sheet": {
       const [file2, out] = rest;
       if (!file2 || !out) fail("sheet: usage kinetra sheet <file.anima> <out.png>");
-      writeFileSync3(out, await renderContactSheet(open2(file2), { frames: num2(o.frames), mode: o.keys ? "keys" : "even" }));
+      writeFileSync3(out, await renderContactSheet(withArtboard(open3(file2), o.artboard), { frames: num2(o.frames), mode: o.keys ? "keys" : "even" }));
       return print({ path: out });
     }
     case "commands": {

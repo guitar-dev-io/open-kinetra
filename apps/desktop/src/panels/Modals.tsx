@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ANIMA_VERSION, ATTRIBUTION, planVideo, PRODUCT_NAME, TAGLINE, type VideoSettings } from "@kinetra/core";
+import { openArtboardOf, ANIMA_VERSION, ATTRIBUTION, planVideo, PRODUCT_NAME, TAGLINE, type VideoSettings } from "@kinetra/core";
 import logo from "../../../../brand/kinetra-mark.svg";
 import { exportAs, isDesktop, videoProblem, type ExportKind } from "../platform";
 import { editor, getUi, setUi, useStructure } from "../store";
@@ -76,6 +76,7 @@ function ExportDialog() {
   const plan = planVideo(doc, kind, settings);
   const sized = f.video || kind === "png";
   const facts: [string, string][] = [
+    ...(doc.artboards.length > 1 ? ([["Artboard", openArtboardOf(doc).name]] as [string, string][]) : []),
     ["Size", sized ? `${plan.width} x ${plan.height} px` : `${doc.width} x ${doc.height}`],
     ...(f.frame ? ([["Frame", timecode(state.time)]] as [string, string][]) : [["Animation", anim ? `${anim.name}, ${+anim.duration.toFixed(2)}s` : "None, a still image"] as [string, string]]),
     ...(f.frame ? [] : [["Frame rate", `${+plan.fps.toFixed(2)} fps`] as [string, string]]),

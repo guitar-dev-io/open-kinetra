@@ -1,4 +1,4 @@
-import type { AnimaDocument } from "@kinetra/core";
+import { openArtboardOf, type AnimaDocument } from "@kinetra/core";
 
 export interface PromptContext {
   doc: AnimaDocument;
@@ -16,6 +16,7 @@ export function buildPrompt(text: string, { doc, selection, time, mode }: Prompt
     "",
     "Context from the open Kinetra window:",
     `- Document: "${doc.name}", ${doc.width} x ${doc.height} px, ${doc.fps} fps, ${Object.keys(doc.nodes).length} layers`,
+    ...(doc.artboards.length > 1 ? [`- Open artboard: "${openArtboardOf(doc).name}" (${openArtboardOf(doc).id}), one of ${doc.artboards.length}`] : []),
     anim ? `- Active animation: "${anim.name}" (${anim.id}), ${anim.duration}s, loop: ${anim.loop}` : "- No animation yet",
     ...(mode === "animate" && anim ? [`- Playhead: ${+time.toFixed(3)}s`] : []),
     layers.length ? `- Selected: ${layers.map((n) => `"${n.name}" (${n.id}, ${n.type})`).join(", ")}` : "- Nothing selected",

@@ -1,6 +1,7 @@
 // <anima-player>: plays .anima documents on any web page, with state machines and pointer interaction.
 // Imports only the rendering half of core (no zod, no commands), so the bundle stays small.
 import { evaluate } from "../../core/src/animation.js";
+import { withArtboard } from "../../core/src/artboards.js";
 import { migrateDocument } from "../../core/src/doc.js";
 import { apply, forEachSegment, invert, nodeContours, setTextMeasurer, worldMatrix } from "../../core/src/geometry.js";
 import { childrenOf } from "../../core/src/instances.js";
@@ -67,8 +68,10 @@ function inside(doc: AnimaDocument, n: AnimaNode, x: number, y: number): boolean
 }
 
 export class AnimaPlayer extends HTMLElement {
-  static observedAttributes = ["src", "state-machine", "animation", "fit", "paused"];
+  static observedAttributes = ["src", "artboard", "state-machine", "animation", "fit", "paused"];
+  /** The document with the shown artboard open. */
   doc: AnimaDocument | null = null;
+  private file: AnimaDocument | null = null;
   machine: StateMachineRuntime | null = null;
   private canvas = document.createElement("canvas");
   private ctx = this.canvas.getContext("2d")!;
@@ -107,17 +110,35 @@ export class AnimaPlayer extends HTMLElement {
 
   attributeChangedCallback(name: string, _old: string | null, value: string | null) {
     if (name === "src" && value) fetch(value).then((r) => r.json()).then((d) => this.load(d), (e) => console.error("anima-player:", e));
+    if (name === "artboard" && this.file) this.show();
     if ((name === "state-machine" || name === "animation") && this.doc) this.reset();
     this.dirty = true;
   }
 
   /** Load a document object (what an .anima file contains). */
   load(doc: AnimaDocument) {
-    this.doc = migrateDocument(doc);
-    if (!this.style.aspectRatio) this.style.aspectRatio = `${doc.width} / ${doc.height}`;
+    this.file = migrateDocument(doc);
+    this.show();
+    this.dispatchEvent(new CustomEvent("load", { detail: { name: doc.name } }));
+  }
+
+  private ratio = "";
+  /** Open the artboard named by the `artboard` attribute (default: the one that was open when the file was saved). */
+  private show() {
+    let doc = this.file!;
+    try {
+      doc = withArtboard(doc, this.getAttribute("artboard") || undefined);
+    } catch (e) {
+      console.error("anima-player:", (e as Error).message);
+    }
+    this.doc = doc;
+    // Follow the artboard's shape, unless the page set its own.
+    if (!this.style.aspectRatio || this.style.aspectRatio === this.ratio) {
+      this.style.aspectRatio = `${doc.width} / ${doc.height}`;
+      this.ratio = this.style.aspectRatio;
+    }
     loadImages(this.doc, loadImage, this.images).then(() => (this.dirty = true));
     this.reset();
-    this.dispatchEvent(new CustomEvent("load", { detail: { name: doc.name } }));
   }
 
   private reset() {

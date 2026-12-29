@@ -5,7 +5,7 @@ import { loadImage } from "@napi-rs/canvas";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { ANIMA_VERSION, createEditor, readDotLottie } from "@kinetra/core";
+import { withArtboard, ANIMA_VERSION, createEditor, readDotLottie } from "@kinetra/core";
 import { BridgeBackend, type Backend } from "./backend.js";
 import { GUIDE } from "./guide.js";
 import { exportTo, openAny } from "./io.js";
@@ -22,6 +22,8 @@ type Content = { type: "text"; text: string } | { type: "image"; data: string; m
 const text = (v: unknown): { content: Content[] } => ({
   content: [{ type: "text", text: typeof v === "string" ? v : JSON.stringify(v, null, 1) }],
 });
+
+const Board = z.string().optional().describe("Artboard id or name. Default: the open one");
 
 export function buildServer({ backend, roots = [homedir()] }: McpOptions): McpServer {
   const server = new McpServer({ name: "anima", version: ANIMA_VERSION });
@@ -172,6 +174,7 @@ export function buildServer({ backend, roots = [homedir()] }: McpOptions): McpSe
         path: z.string().describe("Absolute output path"),
         time: z.number().optional(),
         animation: z.string().optional(),
+        artboard: Board,
         scale: z.number().positive().max(8).optional(),
         fps: z.number().int().min(1).max(120).optional(),
         from: z.number().min(0).optional().describe("Video formats: start of the part to export, seconds"),
@@ -183,7 +186,7 @@ export function buildServer({ backend, roots = [homedir()] }: McpOptions): McpSe
       const doc = await backend.document();
       const out = await exportTo(doc, safePath(path), opts);
       if (out.format !== "lottie") return text(out);
-      const r = (await backend.execute("export.lottie", { animation: opts.animation })) as { warnings: string[] };
+      const r = (await backend.execute("export.lottie", { animation: opts.animation, artboard: opts.artboard })) as { warnings: string[] };
       return text({ ...out, warnings: r.warnings });
     }),
   );
@@ -193,10 +196,10 @@ export function buildServer({ backend, roots = [homedir()] }: McpOptions): McpSe
     {
       title: "Look at a frame",
       description: "PNG of the artboard at `time` seconds (animation applied). Use it to check your work.",
-      inputSchema: { time: z.number().default(0), animation: z.string().optional(), maxSize: z.number().int().min(64).max(2048).default(768) },
+      inputSchema: { time: z.number().default(0), animation: z.string().optional(), artboard: Board, maxSize: z.number().int().min(64).max(2048).default(768) },
     },
-    guard(async ({ time, animation, maxSize }) => {
-      const png = await renderPng(await backend.document(), { time, animation, maxSize });
+    guard(async ({ time, animation, artboard, maxSize }) => {
+      const png = await renderPng(withArtboard(await backend.document(), artboard), { time, animation, maxSize });
       return { content: [{ type: "image", data: png.toString("base64"), mimeType: "image/png" }] };
     }),
   );
@@ -206,10 +209,10 @@ export function buildServer({ backend, roots = [homedir()] }: McpOptions): McpSe
     {
       title: "Look at the motion",
       description: "One PNG grid of frames across the animation, each labelled with its time. mode 'even' spaces them evenly; 'keys' samples keyframe times and midpoints so short events (blinks, hits) are never missed. The fastest way to judge an animation.",
-      inputSchema: { frames: z.number().int().min(2).max(36).default(8), animation: z.string().optional(), cell: z.number().int().min(96).max(640).default(280), mode: z.enum(["even", "keys"]).default("even") },
+      inputSchema: { frames: z.number().int().min(2).max(36).default(8), animation: z.string().optional(), artboard: Board, cell: z.number().int().min(96).max(640).default(280), mode: z.enum(["even", "keys"]).default("even") },
     },
-    guard(async ({ frames, animation, cell, mode }) => {
-      const png = await renderContactSheet(await backend.document(), { frames, animation, cell, mode });
+    guard(async ({ frames, animation, artboard, cell, mode }) => {
+      const png = await renderContactSheet(withArtboard(await backend.document(), artboard), { frames, animation, cell, mode });
       return { content: [{ type: "image", data: png.toString("base64"), mimeType: "image/png" }] };
     }),
   );

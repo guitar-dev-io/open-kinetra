@@ -1,4 +1,4 @@
-import { embedHtml, exportLottie, exportSvg, renderDocument, evaluate, isLottie, parseLottie, planVideo, readDotLottie, type AnimaDocument, type Ctx2D, type VideoSettings } from "@kinetra/core";
+import { openArtboardOf, embedHtml, exportLottie, exportSvg, renderDocument, evaluate, isLottie, parseLottie, planVideo, readDotLottie, type AnimaDocument, type Ctx2D, type VideoSettings } from "@kinetra/core";
 import playerJs from "../../../packages/player/dist/anima-player.iife.js?raw";
 import { serveAgent, setBridge, type BridgeParams } from "./agent";
 import { clearAutosave, editor, getUi, images, setUi, toast } from "./store";
@@ -126,7 +126,9 @@ export async function videoProblem(): Promise<string | null> {
 
 export async function exportAs(kind: ExportKind, settings: VideoSettings = {}) {
   const doc = editor.doc;
-  const name = `${doc.name}.${EXT[kind]}`;
+  // Exports show the open artboard, so files from several artboards need different names.
+  const board = doc.artboards.length > 1 ? ` ${openArtboardOf(doc).name}` : "";
+  const name = `${doc.name}${board}.${EXT[kind]}`.replace(/[\\/:]/g, "-");
   let path: string | null = null;
   if (isDesktop) {
     const { dialog } = await tauri();

@@ -1,6 +1,6 @@
 import { evaluate } from "./animation.js";
 import { assertNoCycle, detachInstance } from "./instances.js";
-import type { AnimaDocument, AnimaNode, Animation, GroupNode, NodeType, Paint, PaintLayer, Stroke, Transform } from "./types.js";
+import type { AnimaDocument, AnimaNode, Animation, ArtboardContent, GroupNode, NodeType, Paint, PaintLayer, Stroke, Transform } from "./types.js";
 
 export function createDocument(opts: Partial<Pick<AnimaDocument, "name" | "width" | "height" | "background" | "fps">> = {}): AnimaDocument {
   return {
@@ -17,6 +17,7 @@ export function createDocument(opts: Partial<Pick<AnimaDocument, "name" | "width
     animations: [],
     activeAnimation: null,
     stateMachines: [],
+    artboards: [],
   };
 }
 
@@ -32,7 +33,7 @@ export function defaultStroke(s: Partial<Stroke> = {}): Stroke {
   return { paint: solid("#0a0a0b"), width: 2, join: "round", cap: "round", dash: [], dashOffset: 0, ...s };
 }
 
-export function nextId(doc: AnimaDocument, prefix: "n" | "a" | "s" | "st" | "t" | "l"): string {
+export function nextId(doc: AnimaDocument, prefix: "n" | "a" | "s" | "st" | "t" | "l" | "b"): string {
   doc.seq += 1;
   return `${prefix}${doc.seq}`;
 }
@@ -78,18 +79,27 @@ export function makeNode(doc: AnimaDocument, type: NodeType, props: Record<strin
 
 /** Fill in fields added in later versions so old files open and every prop is animatable. */
 export function migrateDocument(doc: AnimaDocument): AnimaDocument {
+  doc.artboards ??= [];
+  migrateContent(doc);
+  for (const b of doc.artboards) if (b.content) migrateContent(b.content);
+  return doc;
+}
+
+function migrateContent(doc: ArtboardContent): void {
   doc.stateMachines ??= [];
   for (const n of Object.values(doc.nodes)) {
     const rec = n as unknown as Record<string, unknown>;
     for (const [k, v] of Object.entries({ ...BASE_DEFAULTS, ...TYPE_DEFAULTS[n.type] })) if (!(k in rec)) rec[k] = structuredClone(v);
     if (n.stroke) n.stroke = { ...n.stroke, dash: n.stroke.dash ?? [], dashOffset: n.stroke.dashOffset ?? 0 };
   }
-  return doc;
 }
 
 export function getNode(doc: AnimaDocument, id: string): AnimaNode {
   const n = doc.nodes[id];
-  if (!n) throw new Error(`Node "${id}" not found`);
+  if (!n) {
+    const b = (doc.artboards ?? []).find((x) => x.content && id in x.content.nodes);
+    throw new Error(b ? `Node "${id}" is on artboard "${b.name}", which is not open. Run artboard.select {"id":"${b.id}"} first` : `Node "${id}" not found`);
+  }
   return n;
 }
 

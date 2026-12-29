@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { artboardSummary, withArtboard } from "./artboards.js";
 import { evaluate, upsertKey } from "./animation.js";
 import { clone, createDocument, defaultStroke, detachInstancesOf, getAnimation, migrateDocument, getNode, insertNode, isAncestor, makeNode, nextId, removeNode, siblingsOf, walkNodes } from "./doc.js";
 import { defineCommand, type CommandDef } from "./editor.js";
@@ -130,6 +131,7 @@ function summary(doc: AnimaDocument) {
     height: doc.height,
     fps: doc.fps,
     background: doc.background,
+    ...(doc.artboards.length > 1 ? { artboards: artboardSummary(doc) } : {}),
     nodes: tree,
     animations: doc.animations.map((a) => ({
       id: a.id,
@@ -721,19 +723,19 @@ export const coreCommands: CommandDef[] = [
     id: "export.svg",
     title: "Export SVG",
     description: "Static SVG markup of the frame at `time` seconds.",
-    params: z.object({ time: z.number().finite().default(0), animation: Id.optional() }),
+    params: z.object({ time: z.number().finite().default(0), animation: Id.optional(), artboard: Id.optional() }),
     mutates: false,
-    run: ({ doc }, p) => ({ svg: exportSvg(doc, p.time, p.animation) }),
+    run: ({ doc }, p) => ({ svg: exportSvg(withArtboard(doc, p.artboard), p.time, p.animation) }),
   }),
   defineCommand({
     id: "export.lottie",
     title: "Export Lottie",
     description: "Lottie (Bodymovin) JSON of an animation, playable by lottie-web, lottie-ios, lottie-android and Skottie.",
-    params: z.object({ animation: Id.optional() }),
+    params: z.object({ animation: Id.optional(), artboard: Id.optional() }),
     mutates: false,
     run: ({ doc }, p) => {
       const warnings: string[] = [];
-      const lottie = exportLottie(doc, p.animation, warnings);
+      const lottie = exportLottie(withArtboard(doc, p.artboard), p.animation, warnings);
       return { lottie, warnings: [...new Set(warnings)] };
     },
   }),
