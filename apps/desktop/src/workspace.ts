@@ -12,6 +12,8 @@ export interface Workspace {
   leftTab: "layers" | "assets";
   rightTab: "properties" | "assistant";
   grid: boolean;
+  /** Dragging sticks to layers, the artboard and the grid when it is shown. */
+  snap: boolean;
   /** Inspector sections the user folded. */
   folded: Record<string, boolean>;
   lockSize: boolean;
@@ -35,6 +37,7 @@ const DEFAULTS: Workspace = {
   leftTab: "layers",
   rightTab: "properties",
   grid: false,
+  snap: true,
   folded: {},
   lockSize: false,
   lockScale: false,

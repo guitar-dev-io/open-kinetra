@@ -1,20 +1,75 @@
 import { z } from "zod";
+import { artboardSummary, withArtboard } from "./artboards.js";
 import { evaluate, upsertKey } from "./animation.js";
-import { clone, createDocument, defaultStroke, getAnimation, migrateDocument, getNode, insertNode, isAncestor, makeNode, nextId, removeNode, siblingsOf, walkNodes } from "./doc.js";
+import { clone, createDocument, defaultStroke, detachInstancesOf, getAnimation, migrateDocument, getNode, insertNode, isAncestor, makeNode, nextId, removeNode, siblingsOf, walkNodes } from "./doc.js";
 import { defineCommand, type CommandDef } from "./editor.js";
 import { apply, invert, localMatrix, multiply, nodeBounds, worldMatrix, type Mat } from "./geometry.js";
+import { assertNoCycle } from "./instances.js";
 import { exportLottie } from "./lottie.js";
 import { ANIMATABLE_PROPS, getProp } from "./props.js";
 import { exportSvg } from "./render.js";
-import { ColorSchema, EaseSchema, NODE_TYPES, NodePatch, PathPointSchema } from "./schema.js";
-import type { AnimaDocument, AnimaNode, GroupNode, Stroke } from "./types.js";
+import { ColorSchema, ContourSchema, EaseSchema, NODE_TYPES, NodePatch, PaintInput, PaintLayerPatch, PaintLayerSchema, PathPointSchema } from "./schema.js";
+import type { AnimaDocument, AnimaNode, Animation, Ease, GroupNode, PaintLayer, Stroke, Track } from "./types.js";
 
 const Id = z.string().min(1);
 const Time = z.number().finite().min(0);
 
 const TRIM_FIELDS = ["trimStart", "trimEnd", "trimOffset"];
+/** Check a value against the layer's property and write the key; the clip grows to reach it. */
+function putKey(doc: AnimaDocument, anim: Animation, nodeId: string, prop: string, key: { time: number; value?: unknown; ease: Ease }): Track {
+  const node = getNode(doc, nodeId);
+  if (node.type === "instance" && (prop === "delay" || prop === "speed" || prop.startsWith("overrides"))) throw new Error(`prop: "${prop}" of an instance cannot be animated. Set it with node.update or component.override`);
+  const current = getProp(node, prop);
+  if (current === undefined) throw new Error(`${node.type} node has no property "${prop}"`);
+  let value = key.value === undefined ? clone(current) : key.value;
+  if (typeof current === "number" && typeof value !== "number") throw new Error(`"${prop}" needs a number`);
+  if (typeof current === "string" && typeof value !== "string") throw new Error(`"${prop}" needs a colour string`);
+  if (prop === "points" && node.type === "path") value = z.array(PathPointSchema).parse(value);
+  if (prop === "subpaths") value = z.array(ContourSchema).parse(value);
+  let track = anim.tracks.find((t) => t.nodeId === nodeId && t.prop === prop);
+  if (!track) {
+    track = { nodeId, prop, keys: [] };
+    anim.tracks.push(track);
+  }
+  upsertKey(track, { time: key.time, value, ease: key.ease });
+  if (key.time > anim.duration) anim.duration = key.time;
+  return track;
+}
+
+function paintAt(node: AnimaNode, index: number): PaintLayer {
+  const p = node.paints[index];
+  if (!p) throw new Error(`index: "${node.name}" has ${node.paints.length} extra paints, so ${index} does not exist. Indexes start at 0; the base fill and stroke are changed with node.update`);
+  return p;
+}
+
+/** Keep keyframes and instance overrides on their paint when the list changes. `to` gives the new index, or null when it is gone. */
+function remapPaints(doc: AnimaDocument, nodeId: string, to: (i: number) => number | null) {
+  const move = (prop: string): string | null => {
+    const m = /^paints\.(\d+)(\..*)$/.exec(prop);
+    if (!m) return prop;
+    const i = to(Number(m[1]));
+    return i === null ? null : `paints.${i}${m[2]}`;
+  };
+  for (const a of doc.animations)
+    a.tracks = a.tracks.flatMap((t) => {
+      const prop = t.nodeId === nodeId ? move(t.prop) : t.prop;
+      return prop === null ? [] : [{ ...t, prop }];
+    });
+  for (const n of Object.values(doc.nodes)) {
+    const o = n.type === "instance" && n.overrides[nodeId];
+    if (n.type === "instance" && o) n.overrides[nodeId] = Object.fromEntries(Object.entries(o).flatMap(([k, v]) => (move(k) === null ? [] : [[move(k)!, v]])));
+  }
+}
+
+/** Copied keyframes: times count from the first one. */
+const KeyClip = z.object({
+  format: z.literal("anima-keys"),
+  keys: z.array(z.object({ nodeId: Id, prop: z.string().min(1), time: Time, value: z.unknown(), ease: EaseSchema })).min(1),
+});
+
 export const TYPE_FIELDS: Record<string, string[]> = {
   group: ["clip"],
+  instance: ["source", "animation", "delay", "speed"],
   rect: ["width", "height", "cornerRadius", ...TRIM_FIELDS],
   ellipse: ["width", "height", ...TRIM_FIELDS],
   polygon: ["radius", "sides", ...TRIM_FIELDS],
@@ -26,7 +81,7 @@ export const TYPE_FIELDS: Record<string, string[]> = {
 
 /** Apply a validated patch to a node, merging nested objects the way an agent expects. */
 export function applyPatch(node: AnimaNode, patch: z.output<typeof NodePatch>): void {
-  const allowed = new Set(["name", "visible", "locked", "opacity", "transform", "fill", "stroke", "blur", "shadow", ...TYPE_FIELDS[node.type]!]);
+  const allowed = new Set(["name", "visible", "locked", "opacity", "transform", "fill", "stroke", "paints", "blur", "shadow", ...TYPE_FIELDS[node.type]!]);
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
     if (!allowed.has(key)) throw new Error(`"${key}" does not apply to a ${node.type} node (allowed: ${[...allowed].join(", ")})`);
@@ -46,6 +101,15 @@ export function applyPatch(node: AnimaNode, patch: z.output<typeof NodePatch>): 
   }
 }
 
+/** References an instance holds must exist; animations may be given by name. */
+export function checkInstance(doc: AnimaDocument, n: AnimaNode): void {
+  if (n.type !== "instance") return;
+  const main = doc.nodes[n.source];
+  if (main?.type !== "group" || !main.component) throw new Error(`source: "${n.source}" is not a component. Use an id from component.list, or run component.create first`);
+  if (n.animation !== null) n.animation = getAnimation(doc, n.animation).id;
+  assertNoCycle(doc, n.id);
+}
+
 function summary(doc: AnimaDocument) {
   const tree: unknown[] = [];
   walkNodes(doc, (n, depth) => {
@@ -56,6 +120,7 @@ function summary(doc: AnimaDocument) {
       name: n.name,
       depth,
       parent: n.parent,
+      ...(n.type === "group" && n.component ? { component: true } : n.type === "instance" ? { source: n.source } : {}),
       visible: n.visible,
       bounds: b && { x: +b.x.toFixed(1), y: +b.y.toFixed(1), width: +b.width.toFixed(1), height: +b.height.toFixed(1) },
     });
@@ -66,6 +131,7 @@ function summary(doc: AnimaDocument) {
     height: doc.height,
     fps: doc.fps,
     background: doc.background,
+    ...(doc.artboards.length > 1 ? { artboards: artboardSummary(doc) } : {}),
     nodes: tree,
     animations: doc.animations.map((a) => ({
       id: a.id,
@@ -92,7 +158,10 @@ function copySubtree(doc: AnimaDocument, id: string, parent: string | null, inde
     const n = clone(src);
     n.id = nextId(doc, "n");
     map.set(srcId, n.id);
-    if (n.type === "group") n.children = [];
+    if (n.type === "group") {
+      n.children = [];
+      n.component = false; // a copy of a main is a plain group; component.place makes linked copies
+    }
     insertNode(doc, n, par, idx);
     if (src.type === "group") for (const c of src.children) copy(c, n.id);
   };
@@ -192,13 +261,77 @@ export const coreCommands: CommandDef[] = [
     id: "node.update",
     title: "Edit node",
     description:
-      'Change node properties; nested objects merge (transform, stroke). fill accepts a colour string, a paint object or null. Example: {"id":"n3","props":{"opacity":0.5,"transform":{"rotation":45}}}. Edits the rest pose; use keyframe.set to animate.',
+      'Change node properties; nested objects merge (transform, stroke). stroke.dash is a list of dash and gap lengths, e.g. {"stroke":{"dash":[12,8]}}. More fills and strokes: paint.add. fill accepts a colour string, a paint object or null. Example: {"id":"n3","props":{"opacity":0.5,"transform":{"rotation":45}}}. Edits the rest pose; use keyframe.set to animate.',
     params: z.object({ id: Id, props: NodePatch }),
     mutates: true,
     run: ({ doc }, p) => {
       const n = getNode(doc, p.id);
       applyPatch(n, p.props);
+      checkInstance(doc, n);
       return { id: n.id, node: n };
+    },
+  }),
+  defineCommand({
+    id: "paint.add",
+    title: "Add fill or stroke",
+    description:
+      'Add another fill or stroke on top of a shape or text layer (its base ones are node props "fill" and "stroke"). Example: {"id":"n3","kind":"stroke","paint":"#8295FF","width":12,"dash":[16,10]}. Animate with keyframe.set on paints.0.paint.color, paints.0.width, paints.0.dashOffset.',
+    params: z.object({ id: Id, kind: z.enum(["fill", "stroke"]), index: z.number().int().min(0).optional().describe("Place in the extra paints, 0 = lowest. Default: on top"), paint: PaintInput.default({ type: "solid", color: "#8295FF" }), ...PaintLayerPatch.omit({ paint: true }).shape }),
+    mutates: true,
+    run: ({ doc }, { id, kind, index, paint, ...rest }) => {
+      const n = getNode(doc, id);
+      if (["group", "instance", "image"].includes(n.type)) throw new Error(`id: "${n.name}" is ${n.type === "group" ? "a" : "an"} ${n.type}, only shapes and text have fills and strokes`);
+      if (n.paints.length >= 16) throw new Error("A layer holds at most 16 extra paints, remove one with paint.remove");
+      if (kind === "fill" && Object.keys(rest).length) throw new Error(`"${Object.keys(rest)[0]}" does not apply to a fill, use kind "stroke"`);
+      const at = Math.min(index ?? n.paints.length, n.paints.length);
+      remapPaints(doc, id, (i) => (i >= at ? i + 1 : i));
+      n.paints.splice(at, 0, PaintLayerSchema.parse({ kind, paint, ...rest }) as PaintLayer);
+      return { index: at, paints: n.paints };
+    },
+  }),
+  defineCommand({
+    id: "paint.update",
+    title: "Edit fill or stroke",
+    description: 'Change an extra fill or stroke. Example: {"id":"n3","index":0,"props":{"width":4,"dash":[]}}.',
+    params: z.object({ id: Id, index: z.number().int().min(0), props: PaintLayerPatch }),
+    mutates: true,
+    run: ({ doc }, p) => {
+      const n = getNode(doc, p.id), layer = paintAt(n, p.index);
+      const bad = layer.kind === "fill" && Object.keys(p.props).find((k) => k !== "paint");
+      if (bad) throw new Error(`"${bad}" does not apply to a fill, only "paint" does`);
+      Object.assign(layer, p.props);
+      return { paints: n.paints };
+    },
+  }),
+  defineCommand({
+    id: "paint.remove",
+    title: "Remove fill or stroke",
+    description: "Remove an extra fill or stroke with its keyframes. The base ones are switched off with node.update (fill: null, stroke: null).",
+    params: z.object({ id: Id, index: z.number().int().min(0) }),
+    mutates: true,
+    run: ({ doc }, p) => {
+      const n = getNode(doc, p.id);
+      paintAt(n, p.index);
+      n.paints.splice(p.index, 1);
+      remapPaints(doc, p.id, (i) => (i === p.index ? null : i > p.index ? i - 1 : i));
+      return { paints: n.paints };
+    },
+  }),
+  defineCommand({
+    id: "paint.move",
+    title: "Arrange fill or stroke",
+    description: "Move an extra fill or stroke to another place in the list (0 = lowest). Its keyframes follow.",
+    params: z.object({ id: Id, index: z.number().int().min(0), to: z.number().int().min(0) }),
+    mutates: true,
+    run: ({ doc }, p) => {
+      const n = getNode(doc, p.id);
+      paintAt(n, p.index);
+      const order = n.paints.map((_, i) => i);
+      const to = Math.min(p.to, order.length - 1);
+      order.splice(to, 0, order.splice(p.index, 1)[0]!);
+      n.paints = order.map((i) => n.paints[i]!);
+      remapPaints(doc, p.id, (i) => (order.includes(i) ? order.indexOf(i) : null));
+      return { index: to, paints: n.paints };
     },
   }),
   defineCommand({
@@ -208,7 +341,10 @@ export const coreCommands: CommandDef[] = [
     params: z.object({ ids: z.array(Id).min(1), props: NodePatch }),
     mutates: true,
     run: ({ doc }, p) => {
-      for (const id of p.ids) applyPatch(getNode(doc, id), p.props);
+      for (const id of p.ids) {
+        applyPatch(getNode(doc, id), p.props);
+        checkInstance(doc, getNode(doc, id));
+      }
       return { ids: p.ids };
     },
   }),
@@ -223,7 +359,7 @@ export const coreCommands: CommandDef[] = [
   defineCommand({
     id: "node.delete",
     title: "Delete",
-    description: "Delete nodes (with their children and animation tracks).",
+    description: "Delete nodes (with their children and animation tracks). Instances of a deleted component stay as plain groups.",
     params: z.object({ ids: z.array(Id).min(1) }),
     mutates: true,
     run: ({ doc }, p) => {
@@ -318,6 +454,7 @@ export const coreCommands: CommandDef[] = [
     run: ({ doc, editor }, p) => {
       const g = getNode(doc, p.id);
       if (g.type !== "group") throw new Error(`"${p.id}" is not a group`);
+      detachInstancesOf(doc, new Set([g.id]));
       const list = siblingsOf(doc, g);
       let at = list.indexOf(g.id);
       const kids = [...g.children];
@@ -397,6 +534,7 @@ export const coreCommands: CommandDef[] = [
       const a = getAnimation(doc, p.id);
       doc.animations = doc.animations.filter((x) => x !== a);
       for (const sm of doc.stateMachines) for (const st of sm.states) if (st.animation === a.id) st.animation = null;
+      for (const n of Object.values(doc.nodes)) if (n.type === "instance" && n.animation === a.id) n.animation = null;
       if (doc.activeAnimation === a.id) doc.activeAnimation = doc.animations[0]?.id ?? null;
       return { deleted: a.id };
     },
@@ -419,21 +557,8 @@ export const coreCommands: CommandDef[] = [
     params: z.object({ nodeId: Id, prop: z.string().min(1), time: Time, value: z.unknown().optional(), ease: EaseSchema.default("easeInOut"), animation: Id.optional() }),
     mutates: true,
     run: ({ doc }, p) => {
-      const node = getNode(doc, p.nodeId);
       const anim = getAnimation(doc, p.animation);
-      const current = getProp(node, p.prop);
-      if (current === undefined) throw new Error(`${node.type} node has no property "${p.prop}"`);
-      let value = p.value === undefined ? clone(current) : p.value;
-      if (typeof current === "number" && typeof value !== "number") throw new Error(`"${p.prop}" needs a number`);
-      if (typeof current === "string" && typeof value !== "string") throw new Error(`"${p.prop}" needs a colour string`);
-      if (p.prop === "points" && node.type === "path") value = z.array(PathPointSchema).parse(value);
-      let track = anim.tracks.find((t) => t.nodeId === p.nodeId && t.prop === p.prop);
-      if (!track) {
-        track = { nodeId: p.nodeId, prop: p.prop, keys: [] };
-        anim.tracks.push(track);
-      }
-      upsertKey(track, { time: p.time, value, ease: p.ease });
-      if (p.time > anim.duration) anim.duration = p.time;
+      const track = putKey(doc, anim, p.nodeId, p.prop, { time: p.time, value: p.value, ease: p.ease });
       return { animation: anim.id, keys: track.keys.length };
     },
   }),
@@ -483,6 +608,59 @@ export const coreCommands: CommandDef[] = [
       upsertKey(track, { ...key, time: p.to });
       if (p.to > anim.duration) anim.duration = p.to;
       return { ok: true };
+    },
+  }),
+  defineCommand({
+    id: "keyframe.copy",
+    title: "Copy keyframes",
+    description: "Read keyframes as a clip for keyframe.paste. keys lists {nodeId, prop, time}; or give nodeId (optionally prop) for all keys of a layer.",
+    params: z.object({ keys: z.array(z.object({ nodeId: Id, prop: z.string(), time: Time })).min(1).optional(), nodeId: Id.optional(), prop: z.string().optional(), animation: Id.optional() }),
+    mutates: false,
+    run: ({ doc }, p) => {
+      const anim = getAnimation(doc, p.animation);
+      if (!p.keys && !p.nodeId) throw new Error("keys: give a list of {nodeId, prop, time}, or a nodeId to copy all its keyframes");
+      const found = p.keys
+        ? p.keys.map((r) => {
+            const key = anim.tracks.find((t) => t.nodeId === r.nodeId && t.prop === r.prop)?.keys.find((k) => Math.abs(k.time - r.time) < 1e-6);
+            if (!key) throw new Error(`No keyframe at ${r.time}s on ${r.nodeId}.${r.prop}`);
+            return { nodeId: r.nodeId, prop: r.prop, ...clone(key) };
+          })
+        : anim.tracks.filter((t) => t.nodeId === p.nodeId && (p.prop === undefined || t.prop === p.prop)).flatMap((t) => t.keys.map((k) => ({ nodeId: t.nodeId, prop: t.prop, ...clone(k) })));
+      if (!found.length) throw new Error(`nodeId: ${p.nodeId}${p.prop ? `.${p.prop}` : ""} has no keyframes in "${anim.name}"`);
+      const start = Math.min(...found.map((k) => k.time));
+      return { clip: { format: "anima-keys" as const, keys: found.map((k) => ({ ...k, time: +(k.time - start).toFixed(6) })) } };
+    },
+  }),
+  defineCommand({
+    id: "keyframe.paste",
+    title: "Paste keyframes",
+    description:
+      "Paste a clip from keyframe.copy so its first key lands on time (default: the playhead). Without nodeIds the keys go back to their own layers; with nodeIds a clip of one layer goes to each of them, and a clip of several layers needs the same number, in order. Properties a target does not have are skipped. The animation grows when needed.",
+    params: z.object({ clip: KeyClip, time: Time.optional(), nodeIds: z.array(Id).min(1).optional(), animation: Id.optional() }),
+    mutates: true,
+    run: ({ doc, editor }, p) => {
+      const anim = getAnimation(doc, p.animation);
+      const from = [...new Set(p.clip.keys.map((k) => k.nodeId))];
+      if (p.nodeIds && from.length > 1 && from.length !== p.nodeIds.length) throw new Error(`nodeIds: the clip has keys of ${from.length} layers, give ${from.length} ids or leave nodeIds out`);
+      const start = p.time ?? editor.state.time;
+      const keys: { nodeId: string; prop: string; time: number }[] = [];
+      const skipped = new Set<string>();
+      for (const k of p.clip.keys) {
+        const targets = !p.nodeIds ? [k.nodeId] : from.length > 1 ? [p.nodeIds[from.indexOf(k.nodeId)]!] : p.nodeIds;
+        for (const nodeId of targets) {
+          const node = getNode(doc, nodeId);
+          const current = getProp(node, k.prop);
+          if (current === undefined || typeof current !== typeof k.value || (Array.isArray(current) !== Array.isArray(k.value))) {
+            skipped.add(`${nodeId}.${k.prop}`);
+            continue;
+          }
+          const time = +(start + k.time).toFixed(4);
+          putKey(doc, anim, nodeId, k.prop, { time, value: clone(k.value), ease: k.ease });
+          keys.push({ nodeId, prop: k.prop, time });
+        }
+      }
+      if (!keys.length) throw new Error(`nodeIds: none of these layers has ${[...new Set(p.clip.keys.map((k) => k.prop))].join(", ")}`);
+      return { animation: anim.id, keys, ...(skipped.size ? { skipped: [...skipped] } : {}) };
     },
   }),
   defineCommand({
@@ -545,19 +723,19 @@ export const coreCommands: CommandDef[] = [
     id: "export.svg",
     title: "Export SVG",
     description: "Static SVG markup of the frame at `time` seconds.",
-    params: z.object({ time: z.number().finite().default(0), animation: Id.optional() }),
+    params: z.object({ time: z.number().finite().default(0), animation: Id.optional(), artboard: Id.optional() }),
     mutates: false,
-    run: ({ doc }, p) => ({ svg: exportSvg(doc, p.time, p.animation) }),
+    run: ({ doc }, p) => ({ svg: exportSvg(withArtboard(doc, p.artboard), p.time, p.animation) }),
   }),
   defineCommand({
     id: "export.lottie",
     title: "Export Lottie",
     description: "Lottie (Bodymovin) JSON of an animation, playable by lottie-web, lottie-ios, lottie-android and Skottie.",
-    params: z.object({ animation: Id.optional() }),
+    params: z.object({ animation: Id.optional(), artboard: Id.optional() }),
     mutates: false,
     run: ({ doc }, p) => {
       const warnings: string[] = [];
-      const lottie = exportLottie(doc, p.animation, warnings);
+      const lottie = exportLottie(withArtboard(doc, p.artboard), p.animation, warnings);
       return { lottie, warnings: [...new Set(warnings)] };
     },
   }),

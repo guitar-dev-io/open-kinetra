@@ -1,9 +1,10 @@
-import { sampleTrack } from "./animation.js";
+import { evaluate, sampleTrack } from "./animation.js";
 import { parseColor } from "./color.js";
 import { getAnimation } from "./doc.js";
+import { flattenInstances } from "./instances.js";
 import { apply, localMatrix, multiply, nodeContours } from "./geometry.js";
 import { easeToCubic } from "./easing.js";
-import type { AnimaDocument, AnimaNode, Animation, Paint, PathPoint, Track } from "./types.js";
+import type { AnimaDocument, AnimaNode, Animation, Contour, Paint, PaintLayer, PathPoint, Track } from "./types.js";
 
 /*
  * Anima -> Lottie (Bodymovin 5.x). Every root node becomes a shape layer; groups become nested
@@ -122,18 +123,41 @@ function gradient(p: Extract<Paint, { type: "linear" | "radial" }>): Json {
   return { ...geo, g: { p: stops.length, k: { a: 0, k } } };
 }
 
+/** Players ignore the alpha of a Lottie colour, so it goes into the opacity of the fill or stroke. */
+function alphaProp(ctx: Ctx, track: Track | undefined, value: string): Json {
+  const alpha = (c: unknown) => parseColor(String(c)).a;
+  const keys = track?.keys.map((k) => ({ ...k, value: alpha(k.value) }));
+  const still = !keys || keys.every((k) => k.value === keys[0]!.value);
+  return prop(ctx, [{ track: still ? undefined : { ...track!, keys: keys! }, value: keys?.[0]?.value ?? alpha(value) }], (v) => v[0]! * 100);
+}
+
+/** Every fill and stroke, top one first as Lottie wants. */
 function paintItems(ctx: Ctx, node: AnimaNode): Json[] {
-  const items: Json[] = [];
-  const s = node.stroke;
-  if (s && s.width > 0 && s.paint.type !== "none") {
-    const base = { o: { a: 0, k: 100 }, w: prop(ctx, [{ track: trackFor(ctx, node.id, "stroke.width"), value: s.width }], (v) => v[0]!), lc: LINE_CAP[s.cap], lj: LINE_JOIN[s.join], ml: 4 };
-    if (s.paint.type === "solid") items.push({ ty: "st", nm: "Stroke", ...base, c: colorProp(ctx, trackFor(ctx, node.id, "stroke.paint.color"), s.paint.color) });
-    else items.push({ ty: "gs", nm: "Stroke", ...base, ...gradient(s.paint as Extract<Paint, { type: "linear" | "radial" }>) });
-  }
   const isClosed = node.type !== "path" || node.closed || node.subpaths.some((c) => c.closed);
   const r = node.type === "path" && node.fillRule === "evenodd" ? 2 : 1;
-  if (isClosed && node.fill.type === "solid") items.push({ ty: "fl", nm: "Fill", o: { a: 0, k: 100 }, r, c: colorProp(ctx, trackFor(ctx, node.id, "fill.color"), node.fill.color) });
-  else if (isClosed && (node.fill.type === "linear" || node.fill.type === "radial")) items.push({ ty: "gf", nm: "Fill", o: { a: 0, k: 100 }, r, ...gradient(node.fill) });
+  const items: Json[] = [];
+  const add = (p: PaintLayer, path: string) => {
+    const color = p.kind === "fill" && path === "fill" ? "fill.color" : `${path}.paint.color`;
+    if (p.paint.type === "none" || (p.kind === "fill" && !isClosed) || (p.kind === "stroke" && !(p.width > 0) && !trackFor(ctx, node.id, `${path}.width`))) return;
+    const nm = p.kind === "fill" ? "Fill" : "Stroke";
+    const tr = (key: string, value: number) => prop(ctx, [{ track: trackFor(ctx, node.id, `${path}.${key}`), value }], (v) => v[0]!);
+    const line: Json = p.kind === "fill" ? { r } : { w: tr("width", p.width), lc: LINE_CAP[p.cap], lj: LINE_JOIN[p.join], ml: 4 };
+    if (p.kind === "stroke" && p.dash.some((d) => d > 0)) {
+      // Lottie wants whole dash and gap pairs; an odd list repeats, as in SVG.
+      const n = p.dash.length % 2 ? p.dash.length * 2 : p.dash.length;
+      line.d = [
+        ...Array.from({ length: n }, (_, i) => ({ n: i % 2 ? "g" : "d", nm: i % 2 ? "gap" : "dash", v: tr(`dash.${i % p.dash.length}`, p.dash[i % p.dash.length]!) })),
+        { n: "o", nm: "offset", v: tr("dashOffset", p.dashOffset) },
+      ];
+    }
+    if (p.paint.type === "solid") {
+      const t = trackFor(ctx, node.id, color);
+      items.unshift({ ty: p.kind === "fill" ? "fl" : "st", nm, ...line, o: alphaProp(ctx, t, p.paint.color), c: colorProp(ctx, t, p.paint.color) });
+    } else items.unshift({ ty: p.kind === "fill" ? "gf" : "gs", nm, ...line, o: { a: 0, k: 100 }, ...gradient(p.paint) });
+  };
+  add({ kind: "fill", paint: node.fill }, "fill");
+  if (node.stroke) add({ kind: "stroke", ...node.stroke }, "stroke");
+  node.paints.forEach((p, i) => add(p, `paints.${i}`));
   return items;
 }
 
@@ -152,11 +176,34 @@ function trimItem(ctx: Ctx, node: AnimaNode): Json | null {
   };
 }
 
+/** A contour with its keyframes. Keys with another number of points cannot morph and keep the rest shape. */
+function shapeProp(ctx: Ctx, t: Track | undefined, pick: (value: unknown) => PathPoint[], rest: { points: PathPoint[]; closed: boolean }): Json {
+  if (!t) return { a: 0, k: shapeData(rest.points, rest.closed) };
+  return {
+    a: 1,
+    k: t.keys.map((key, i) => {
+      const pts = pick(key.value);
+      const k: Json = { t: r3(key.time * ctx.fps), s: [shapeData(pts.length === rest.points.length ? pts : rest.points, rest.closed)] };
+      if (i < t.keys.length - 1) {
+        const e = easeToCubic(key.ease);
+        if (!e) k.h = 1;
+        else {
+          k.o = { x: [e[0]], y: [e[1]] };
+          k.i = { x: [e[2]], y: [e[3]] };
+        }
+      }
+      return k;
+    }),
+  };
+}
+
 function geometryItems(ctx: Ctx, node: AnimaNode): Json[] {
   const main = geometryItem(ctx, node);
   if (!main) return [];
   if (node.type !== "path") return [main];
-  return [main, ...node.subpaths.filter((c) => c.points.length > 1).map((c, i) => ({ ty: "sh", nm: `Path ${i + 2}`, d: 1, ks: { a: 0, k: shapeData(c.points, c.closed) } }))];
+  const t = trackFor(ctx, node.id, "subpaths");
+  const keyed = t && t.keys.every((k) => (k.value as Contour[]).length === node.subpaths.length) ? t : undefined;
+  return [main, ...node.subpaths.flatMap((c, i) => (c.points.length > 1 ? [{ ty: "sh", nm: `Path ${i + 2}`, d: 1, ks: shapeProp(ctx, keyed, (v) => (v as Contour[])[i]!.points, c) }] : []))];
 }
 
 function geometryItem(ctx: Ctx, node: AnimaNode): Json | null {
@@ -185,30 +232,19 @@ function geometryItem(ctx: Ctx, node: AnimaNode): Json | null {
       };
     case "path": {
       if (node.points.length < 2) return null;
-      const t = trackFor(ctx, node.id, "points");
-      const ks: Json = t
-        ? {
-            a: 1,
-            k: t.keys.map((key, i) => {
-              const pts = key.value as PathPoint[];
-              const k: Json = { t: r3(key.time * ctx.fps), s: [shapeData(pts.length === node.points.length ? pts : node.points, node.closed)] };
-              if (i < t.keys.length - 1) {
-                const e = easeToCubic(key.ease);
-                if (!e) k.h = 1;
-                else {
-                  k.o = { x: [e[0]], y: [e[1]] };
-                  k.i = { x: [e[2]], y: [e[3]] };
-                }
-              }
-              return k;
-            }),
-          }
-        : { a: 0, k: shapeData(node.points, node.closed) };
+      const ks = shapeProp(ctx, trackFor(ctx, node.id, "points"), (v) => v as PathPoint[], node);
       return { ty: "sh", nm: "Path", d: 1, ks };
     }
     default:
       return null;
   }
+}
+
+/** Lottie items cannot be switched on and off, so keyed visibility becomes opacity. */
+function opacityProp(ctx: Ctx, node: AnimaNode): Json {
+  const vis = trackFor(ctx, node.id, "visible");
+  const shown = vis && { ...vis, keys: vis.keys.map((k) => ({ ...k, value: k.value ? 1 : 0, ease: "hold" as const })) };
+  return prop(ctx, [{ track: trackFor(ctx, node.id, "opacity"), value: node.opacity }, { track: shown, value: 1 }], (v) => v[0]! * v[1]! * 100);
 }
 
 function transformItem(ctx: Ctx, node: AnimaNode): Json {
@@ -221,7 +257,7 @@ function transformItem(ctx: Ctx, node: AnimaNode): Json {
     a: prop(ctx, [tr("transform.originX", t.originX), tr("transform.originY", t.originY)], (v) => v),
     s: prop(ctx, [tr("transform.scaleX", t.scaleX), tr("transform.scaleY", t.scaleY)], (v) => [v[0]! * 100, v[1]! * 100]),
     r: prop(ctx, [tr("transform.rotation", t.rotation)], (v) => v[0]!),
-    o: prop(ctx, [tr("opacity", node.opacity)], (v) => v[0]! * 100),
+    o: opacityProp(ctx, node),
     sk: { a: 0, k: 0 },
     sa: { a: 0, k: 0 },
   };
@@ -290,7 +326,7 @@ function layerEffects(node: AnimaNode): Json[] | undefined {
 function layerMask(ctx: Ctx, doc: AnimaDocument, node: AnimaNode): Json[] | undefined {
   if (node.type !== "group" || !node.clip || node.children.length < 2) return undefined;
   const mask = doc.nodes[node.children[0]!];
-  if (!mask || mask.type === "group") return undefined;
+  if (!mask || mask.type === "group" || mask.type === "instance") return undefined;
   if (["transform.x", "transform.y", "transform.rotation", "transform.scaleX", "transform.scaleY"].some((p) => trackFor(ctx, node.id, p) || trackFor(ctx, mask.id, p)))
     ctx.warnings.push(`"${node.name}": the clip mask is exported at its rest position`);
   const m = multiply(localMatrix(node.transform), localMatrix(mask.transform));
@@ -316,7 +352,11 @@ function layerMask(ctx: Ctx, doc: AnimaDocument, node: AnimaNode): Json[] | unde
 const IDENTITY_KS = { o: { a: 0, k: 100 }, r: { a: 0, k: 0 }, p: { a: 0, k: [0, 0, 0] }, a: { a: 0, k: [0, 0, 0] }, s: { a: 0, k: [100, 100, 100] } };
 
 export function exportLottie(doc: AnimaDocument, animId?: string | null, warnings: string[] = []): Json {
-  const anim = doc.animations.length && (animId || doc.activeAnimation) ? getAnimation(doc, animId) : null;
+  const source = doc;
+  let anim = doc.animations.length && (animId || doc.activeAnimation) ? getAnimation(doc, animId) : null;
+  // Lottie shape layers have no nested references: write every instance out as real shapes.
+  doc = flattenInstances(doc, anim ? [anim] : [], (t, a) => evaluate(source, t, a.id));
+  anim = anim && doc.animations.find((a) => a.id === anim!.id)!;
   const duration = anim?.duration ?? 1;
   const frames = Math.max(1, Math.round(duration * doc.fps));
   const ctx: Ctx = { anim, fps: doc.fps, frames, warnings };
@@ -338,7 +378,7 @@ export function exportLottie(doc: AnimaDocument, animId?: string | null, warning
         ty: 2,
         refId,
         ks: {
-          o: prop(ctx, [tr("opacity", node.opacity)], (v) => v[0]! * 100),
+          o: opacityProp(ctx, node),
           r: prop(ctx, [tr("transform.rotation", t.rotation)], (v) => v[0]!),
           p: prop(ctx, [tr("transform.x", t.x), tr("transform.y", t.y)], (v) => [v[0]!, v[1]!, 0]),
           a: prop(ctx, [tr("transform.originX", t.originX), tr("transform.originY", t.originY)], (v) => [v[0]! + node.width / 2, v[1]! + node.height / 2, 0]),
@@ -352,8 +392,10 @@ export function exportLottie(doc: AnimaDocument, animId?: string | null, warning
     const masks = layerMask(ctx, doc, node);
     layers.unshift({ ...base, ty: 4, ks: IDENTITY_KS, shapes: [g], ...(masks ? { hasMask: true, masksProperties: masks } : {}) });
   });
-  // Background as the bottom layer so players show the artboard colour.
-  layers.push({
+  // Background as the bottom layer so players show the artboard colour. Players ignore alpha inside a colour, so it
+  // goes to the fill opacity, and a fully transparent artboard gets no layer at all.
+  const bgOpacity = r3(parseColor(doc.background).a * 100);
+  if (bgOpacity > 0) layers.push({
     ddd: 0,
     ind: doc.root.length + 1,
     ty: 4,
@@ -368,7 +410,7 @@ export function exportLottie(doc: AnimaDocument, animId?: string | null, warning
         np: 3,
         it: [
           { ty: "rc", d: 1, p: { a: 0, k: [doc.width / 2, doc.height / 2] }, s: { a: 0, k: [doc.width, doc.height] }, r: { a: 0, k: 0 } },
-          { ty: "fl", o: { a: 0, k: 100 }, r: 1, c: { a: 0, k: colorVec(doc.background) } },
+          { ty: "fl", o: { a: 0, k: bgOpacity }, r: 1, c: { a: 0, k: [...colorVec(doc.background).slice(0, 3), 1] } },
           { ty: "tr", p: { a: 0, k: [0, 0] }, a: { a: 0, k: [0, 0] }, s: { a: 0, k: [100, 100] }, r: { a: 0, k: 0 }, o: { a: 0, k: 100 }, sk: { a: 0, k: 0 }, sa: { a: 0, k: 0 } },
         ],
       },

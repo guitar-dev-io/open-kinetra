@@ -1,7 +1,9 @@
 import { evaluate } from "./animation.js";
 import { parseColor, toCss } from "./color.js";
+import { paintStack } from "./doc.js";
 import { contourToSvgPath, forEachSegment, localMatrix, nodeContours, textFont, textLayout, trimContours, type Cubic } from "./geometry.js";
-import type { AnimaDocument, AnimaNode, Contour, Paint } from "./types.js";
+import { childrenOf, resolveInstances } from "./instances.js";
+import type { AnimaDocument, AnimaNode, Contour, Paint, PaintLayer, Stroke } from "./types.js";
 
 /**
  * The subset of CanvasRenderingContext2D the renderer uses. Browser canvases (the desktop app)
@@ -23,6 +25,7 @@ export interface Ctx2D {
   clip(rule?: "nonzero" | "evenodd"): void;
   fillRect(x: number, y: number, w: number, h: number): void;
   fillText(text: string, x: number, y: number): void;
+  setLineDash(segments: number[]): void;
   strokeText(text: string, x: number, y: number): void;
   drawImage(img: unknown, x: number, y: number, w: number, h: number): void;
   createLinearGradient(x0: number, y0: number, x1: number, y1: number): CanvasGradientLike;
@@ -33,6 +36,7 @@ export interface Ctx2D {
   lineWidth: number;
   lineJoin: string;
   lineCap: string;
+  lineDashOffset: number;
   font: string;
   textAlign: string;
   textBaseline: string;
@@ -115,12 +119,38 @@ function applyEffects(ctx: Ctx2D, node: AnimaNode, px: number) {
   }
 }
 
+function setStroke(ctx: Ctx2D, s: Stroke, style: unknown) {
+  ctx.strokeStyle = style;
+  ctx.lineWidth = s.width;
+  ctx.lineJoin = s.join;
+  ctx.lineCap = s.cap;
+  // All zeros means solid in SVG and canvas, but not in every canvas implementation.
+  ctx.setLineDash(s.dash?.some((d) => d > 0) ? s.dash : []);
+  ctx.lineDashOffset = s.dashOffset ?? 0;
+}
+
 function clearEffects(ctx: Ctx2D) {
   if ("filter" in ctx) ctx.filter = "none";
   ctx.shadowColor = "rgba(0,0,0,0)";
   ctx.shadowBlur = 0;
   ctx.shadowOffsetX = 0;
   ctx.shadowOffsetY = 0;
+}
+
+/** Run `draw` for every fill and stroke that shows, with its style set. `draw` returns false when it drew nothing. */
+function paintAll(ctx: Ctx2D, node: AnimaNode, px: number, draw: (p: PaintLayer) => boolean | void) {
+  for (const p of paintStack(node)) {
+    if (p.kind === "stroke" && !(p.width > 0)) continue;
+    const style = makeStyle(ctx, p.paint);
+    if (style === null) continue;
+    if (p.kind === "stroke") setStroke(ctx, p, style);
+    else ctx.fillStyle = style;
+    // The shadow belongs to the silhouette; only the lowest paint casts it.
+    if (draw(p) !== false && node.shadow) {
+      clearEffects(ctx);
+      if (node.blur > 0 && "filter" in ctx) ctx.filter = `blur(${node.blur * px}px)`;
+    }
+  }
 }
 
 function drawNode(ctx: Ctx2D, doc: AnimaDocument, node: AnimaNode, alpha: number, opts: RenderOptions): void {
@@ -130,11 +160,11 @@ function drawNode(ctx: Ctx2D, doc: AnimaDocument, node: AnimaNode, alpha: number
   const px = pixelScale(ctx, opts.scale ?? 1);
   // Group opacity and effects multiply down the tree (no offscreen compositing yet).
   const a = alpha * Math.min(1, Math.max(0, node.opacity));
-  if (node.type === "group") {
-    let kids = node.children;
+  if (node.type === "group" || node.type === "instance") {
+    let kids = childrenOf(node);
     if (node.clip && kids.length > 1) {
       const mask = doc.nodes[kids[0]!];
-      if (mask && mask.type !== "group") {
+      if (mask && mask.type !== "group" && mask.type !== "instance") {
         ctx.save();
         ctx.transform(...localMatrix(mask.transform));
         ctx.beginPath();
@@ -173,21 +203,9 @@ function drawNode(ctx: Ctx2D, doc: AnimaDocument, node: AnimaNode, alpha: number
     ctx.textAlign = node.align;
     ctx.textBaseline = "middle";
     if ("letterSpacing" in ctx) ctx.letterSpacing = `${node.letterSpacing}px`;
-    const fill = makeStyle(ctx, node.fill);
-    const stroke = node.stroke && node.stroke.width > 0 ? makeStyle(ctx, node.stroke.paint) : null;
-    for (const l of layout.lines) {
-      if (fill !== null) {
-        ctx.fillStyle = fill;
-        ctx.fillText(l.text, l.x, l.y);
-      }
-      if (stroke !== null && node.stroke) {
-        clearEffects(ctx);
-        ctx.strokeStyle = stroke;
-        ctx.lineWidth = node.stroke.width;
-        ctx.lineJoin = node.stroke.join;
-        ctx.strokeText(l.text, l.x, l.y);
-      }
-    }
+    paintAll(ctx, node, px, (p) => {
+      for (const l of layout.lines) p.kind === "fill" ? ctx.fillText(l.text, l.x, l.y) : ctx.strokeText(l.text, l.x, l.y);
+    });
   } else {
     const contours = nodeContours(node);
     const trimmed = isTrimmed(node);
@@ -195,32 +213,18 @@ function drawNode(ctx: Ctx2D, doc: AnimaDocument, node: AnimaNode, alpha: number
     ctx.beginPath();
     if (trimmed) traceRuns(ctx, trimContours(contours, node.trimStart, node.trimEnd, node.trimOffset));
     else traceContours(ctx, contours);
-    const fill = makeStyle(ctx, node.fill);
-    if (fill !== null && closed) {
-      ctx.fillStyle = fill;
-      ctx.fill(node.type === "path" ? node.fillRule : "nonzero");
-      // The shadow belongs to the silhouette; don't cast it a second time from the stroke.
-      if (node.shadow) {
-        clearEffects(ctx);
-        if (node.blur > 0 && "filter" in ctx) ctx.filter = `blur(${node.blur * px}px)`;
-      }
-    }
-    if (node.stroke && node.stroke.width > 0) {
-      const s = makeStyle(ctx, node.stroke.paint);
-      if (s !== null) {
-        ctx.strokeStyle = s;
-        ctx.lineWidth = node.stroke.width;
-        ctx.lineJoin = node.stroke.join;
-        ctx.lineCap = node.stroke.cap;
-        ctx.stroke();
-      }
-    }
+    paintAll(ctx, node, px, (p) => {
+      if (p.kind === "stroke") ctx.stroke();
+      else if (closed) ctx.fill(node.type === "path" ? node.fillRule : "nonzero");
+      return p.kind === "stroke" || closed;
+    });
   }
   ctx.restore();
 }
 
 /** Draw an already evaluated document (no animation applied here). */
 export function renderDocument(ctx: Ctx2D, doc: AnimaDocument, opts: RenderOptions = {}): void {
+  doc = resolveInstances(doc);
   const s = opts.scale ?? 1;
   ctx.save();
   ctx.setTransform(s, 0, 0, s, opts.offsetX ?? 0, opts.offsetY ?? 0);
@@ -310,12 +314,12 @@ export function exportSvg(doc: AnimaDocument, time = 0, animation?: string): str
     if (!n || !n.visible) return "";
     const m = localMatrix(n.transform).map((v) => +v.toFixed(5)).join(" ");
     const attrs = `transform="matrix(${m})" opacity="${n.opacity}" data-name="${esc(n.name)}"${filterFor(n)}`;
-    if (n.type === "group") {
-      let kids = n.children;
+    if (n.type === "group" || n.type === "instance") {
+      let kids = childrenOf(n);
       let clip = "";
       if (n.clip && kids.length > 1) {
         const mask = d.nodes[kids[0]!];
-        if (mask && mask.type !== "group") {
+        if (mask && mask.type !== "group" && mask.type !== "instance") {
           const mm = localMatrix(mask.transform).map((v) => +v.toFixed(5)).join(" ");
           defs.push(`<clipPath id="${n.id}-clip"><path transform="matrix(${mm})" d="${nodeContours(mask).map((c) => contourToSvgPath(c.points, c.closed)).join("")}"/></clipPath>`);
           clip = ` clip-path="url(#${n.id}-clip)"`;
@@ -325,21 +329,27 @@ export function exportSvg(doc: AnimaDocument, time = 0, animation?: string): str
       return `<g ${attrs}><g${clip}>${kids.map(emit).join("")}</g></g>`;
     }
     if (n.type === "image") return `<image ${attrs} x="${-n.width / 2}" y="${-n.height / 2}" width="${n.width}" height="${n.height}" href="${esc(n.src)}" preserveAspectRatio="none"/>`;
-    const stroke = n.stroke
-      ? ` stroke="${svgPaint(n.stroke.paint, defs, `${n.id}-stroke`)}" stroke-width="${n.stroke.width}" stroke-linejoin="${n.stroke.join}" stroke-linecap="${n.stroke.cap}"`
-      : "";
+    const strokeOf = (s: Stroke, id: string) =>
+      ` stroke="${svgPaint(s.paint, defs, id)}" stroke-width="${s.width}" stroke-linejoin="${s.join}" stroke-linecap="${s.cap}"` +
+      (s.dash?.some((x) => x > 0) ? ` stroke-dasharray="${s.dash.join(" ")}"${s.dashOffset ? ` stroke-dashoffset="${s.dashOffset}"` : ""}` : "");
+    /** One element for the base fill and stroke, plus one per extra paint. */
+    const stacked = (el: (attrs: string, fill: string, stroke: string) => string, closed: boolean) => {
+      const fill = (p: Paint, id: string) => (closed ? svgPaint(p, defs, id) : "none");
+      const base = [fill(n.fill, `${n.id}-fill`), n.stroke ? strokeOf(n.stroke, `${n.id}-stroke`) : ""] as const;
+      if (!n.paints?.length) return el(attrs, ...base);
+      return `<g ${attrs}>${el("", ...base)}${n.paints.map((p, i) => (p.kind === "fill" ? el("", fill(p.paint, `${n.id}-p${i}`), "") : el("", "none", strokeOf(p, `${n.id}-p${i}`)))).join("")}</g>`;
+    };
     if (n.type === "text") {
       const l = textLayout(n);
       const anchor = n.align === "left" ? "start" : n.align === "right" ? "end" : "middle";
       const fam = n.fontFamily.includes(",") ? n.fontFamily : `'${n.fontFamily}', sans-serif`;
-      return `<text ${attrs} font-family="${esc(fam)}" font-size="${n.fontSize}" font-weight="${n.fontWeight}" letter-spacing="${n.letterSpacing}" text-anchor="${anchor}" dominant-baseline="central" fill="${svgPaint(n.fill, defs, `${n.id}-fill`)}"${stroke}>${l.lines.map((ln) => `<tspan x="${f3(ln.x)}" y="${f3(ln.y)}">${esc(ln.text)}</tspan>`).join("")}</text>`;
+      return stacked((at, fill, stroke) => `<text ${at} font-family="${esc(fam)}" font-size="${n.fontSize}" font-weight="${n.fontWeight}" letter-spacing="${n.letterSpacing}" text-anchor="${anchor}" dominant-baseline="central" fill="${fill}"${stroke}>${l.lines.map((ln) => `<tspan x="${f3(ln.x)}" y="${f3(ln.y)}">${esc(ln.text)}</tspan>`).join("")}</text>`, true);
     }
     const contours = nodeContours(n);
     const closed = contours.some((c) => c.closed);
     const dAttr = isTrimmed(n) ? runsToSvg(trimContours(contours, n.trimStart, n.trimEnd, n.trimOffset)) : contours.map((c) => contourToSvgPath(c.points, c.closed)).join("");
-    const fill = closed ? svgPaint(n.fill, defs, `${n.id}-fill`) : "none";
     const rule = n.type === "path" && n.fillRule === "evenodd" ? ` fill-rule="evenodd"` : "";
-    return `<path ${attrs} d="${dAttr}" fill="${fill}"${rule}${stroke}/>`;
+    return stacked((at, fill, stroke) => `<path ${at} d="${dAttr}" fill="${fill}"${rule}${stroke}/>`, closed);
   };
   const body = d.root.map(emit).join("");
   return (

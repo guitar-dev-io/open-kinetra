@@ -22,3 +22,6 @@ apps/desktop/public/fonts/*.woff2
 *.key
 bridge.token
 .DS_Store
+
+# Copied in by npm pack
+packages/headless/LICENSE

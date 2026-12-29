@@ -1,13 +1,15 @@
 // <anima-player>: plays .anima documents on any web page, with state machines and pointer interaction.
 // Imports only the rendering half of core (no zod, no commands), so the bundle stays small.
 import { evaluate } from "../../core/src/animation.js";
+import { withArtboard } from "../../core/src/artboards.js";
 import { migrateDocument } from "../../core/src/doc.js";
 import { apply, forEachSegment, invert, nodeContours, setTextMeasurer, worldMatrix } from "../../core/src/geometry.js";
+import { childrenOf } from "../../core/src/instances.js";
 import { loadImages, renderDocument, type Ctx2D } from "../../core/src/render.js";
 import { StateMachineRuntime } from "../../core/src/statemachine.js";
 import type { AnimaDocument, AnimaNode } from "../../core/src/types.js";
 
-export const PLAYER_VERSION = "0.2.0";
+export const PLAYER_VERSION = "0.3.0";
 
 const measureCtx = typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null;
 if (measureCtx)
@@ -32,19 +34,21 @@ const hitCtx = typeof document !== "undefined" ? document.createElement("canvas"
 function hitTest(doc: AnimaDocument, x: number, y: number): string | null {
   if (!hitCtx) return null;
   let hit: string | null = null;
-  const visit = (ids: string[], visible: boolean) => {
+  // Layers inside an instance count as the instance: listeners live on nodes of the document.
+  const visit = (ids: string[], visible: boolean, owner: string | null) => {
     for (const id of ids) {
       const n = doc.nodes[id];
       if (!n) continue;
       const vis = visible && n.visible && n.opacity > 0;
-      if (n.type === "group") {
-        visit(n.clip ? n.children.slice(1) : n.children, vis);
+      if (n.type === "group" || n.type === "instance") {
+        const kids = childrenOf(n);
+        visit(n.clip ? kids.slice(1) : kids, vis, owner ?? (n.type === "instance" ? id : null));
         continue;
       }
-      if (vis && inside(doc, n, x, y)) hit = id;
+      if (vis && inside(doc, n, x, y)) hit = owner ?? id;
     }
   };
-  visit(doc.root, true);
+  visit(doc.root, true, null);
   return hit;
 }
 
@@ -59,13 +63,15 @@ function inside(doc: AnimaDocument, n: AnimaNode, x: number, y: number): boolean
     if (c.closed) p.closePath();
   }
   if (contours.some((c) => c.closed) && hitCtx!.isPointInPath(p, l.x, l.y)) return true;
-  hitCtx!.lineWidth = Math.max(8, (n.stroke?.width ?? 0) + 6);
+  hitCtx!.lineWidth = Math.max(8, Math.max(n.stroke?.width ?? 0, ...(n.paints ?? []).map((p) => (p.kind === "stroke" ? p.width : 0))) + 6);
   return hitCtx!.isPointInStroke(p, l.x, l.y);
 }
 
 export class AnimaPlayer extends HTMLElement {
-  static observedAttributes = ["src", "state-machine", "animation", "fit", "paused"];
+  static observedAttributes = ["src", "artboard", "state-machine", "animation", "fit", "paused"];
+  /** The document with the shown artboard open. */
   doc: AnimaDocument | null = null;
+  private file: AnimaDocument | null = null;
   machine: StateMachineRuntime | null = null;
   private canvas = document.createElement("canvas");
   private ctx = this.canvas.getContext("2d")!;
@@ -73,7 +79,6 @@ export class AnimaPlayer extends HTMLElement {
   private raf = 0;
   private last = 0;
   private time = 0;
-  private hover: string | null = null;
   private view = { s: 1, x: 0, y: 0 };
   private visible = true;
   private dirty = true;
@@ -105,17 +110,35 @@ export class AnimaPlayer extends HTMLElement {
 
   attributeChangedCallback(name: string, _old: string | null, value: string | null) {
     if (name === "src" && value) fetch(value).then((r) => r.json()).then((d) => this.load(d), (e) => console.error("anima-player:", e));
+    if (name === "artboard" && this.file) this.show();
     if ((name === "state-machine" || name === "animation") && this.doc) this.reset();
     this.dirty = true;
   }
 
   /** Load a document object (what an .anima file contains). */
   load(doc: AnimaDocument) {
-    this.doc = migrateDocument(doc);
-    if (!this.style.aspectRatio) this.style.aspectRatio = `${doc.width} / ${doc.height}`;
+    this.file = migrateDocument(doc);
+    this.show();
+    this.dispatchEvent(new CustomEvent("load", { detail: { name: doc.name } }));
+  }
+
+  private ratio = "";
+  /** Open the artboard named by the `artboard` attribute (default: the one that was open when the file was saved). */
+  private show() {
+    let doc = this.file!;
+    try {
+      doc = withArtboard(doc, this.getAttribute("artboard") || undefined);
+    } catch (e) {
+      console.error("anima-player:", (e as Error).message);
+    }
+    this.doc = doc;
+    // Follow the artboard's shape, unless the page set its own.
+    if (!this.style.aspectRatio || this.style.aspectRatio === this.ratio) {
+      this.style.aspectRatio = `${doc.width} / ${doc.height}`;
+      this.ratio = this.style.aspectRatio;
+    }
     loadImages(this.doc, loadImage, this.images).then(() => (this.dirty = true));
     this.reset();
-    this.dispatchEvent(new CustomEvent("load", { detail: { name: doc.name } }));
   }
 
   private reset() {
@@ -159,7 +182,7 @@ export class AnimaPlayer extends HTMLElement {
     const doc = this.doc!;
     if (this.machine) return this.machine.evaluate();
     const anim = this.getAttribute("animation");
-    return doc.animations.length ? evaluate(doc, this.time, anim || undefined) : doc;
+    return evaluate(doc, this.time, anim || undefined);
   }
 
   private tick(now: number) {
@@ -206,12 +229,7 @@ export class AnimaPlayer extends HTMLElement {
       return false;
     };
     if (kind === "move") {
-      if (hit !== this.hover) {
-        if (this.hover) this.machine.pointer("leave", this.hover);
-        if (hit) this.machine.pointer("enter", hit);
-        this.hover = hit;
-        this.dirty = true;
-      }
+      if (this.machine.hover(hit)) this.dirty = true;
       this.canvas.style.cursor = chainHit(hit) ? "pointer" : "";
       return;
     }
@@ -223,9 +241,7 @@ export class AnimaPlayer extends HTMLElement {
   }
 
   private leave() {
-    if (this.machine && this.hover) this.machine.pointer("leave", this.hover);
-    this.hover = null;
-    this.dirty = true;
+    if (this.machine?.hover(null)) this.dirty = true;
   }
 }
 

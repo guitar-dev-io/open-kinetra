@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { apply, clone, invert, multiply, nodeBounds, renderDocument, walkNodes, worldMatrix, type AnimaDocument, type AnimaNode, type Ctx2D, type PathPoint } from "@kinetra/core";
 import { editor, editProp, editProps, getUi, images, refresh, run, setUi, smRuntime, useStore, viewDoc, type Tool } from "../store";
 import { importFile } from "../platform";
-import { ASSET_MIME, placeImage } from "../panels/Assets";
+import { ASSET_MIME, COMPONENT_MIME, placeImage } from "../panels/Assets";
 import { layerMenu } from "../panels/layerMenu";
 import { openMenu } from "../ui/Menu";
 import { getWorkspace, onThemeChange, useWorkspace } from "../workspace";
@@ -10,7 +10,7 @@ import { colors } from "./colors";
 import { fitView, isFitted, setStage, zoomBy } from "./viewport";
 import { anchorWorld, deltaToParent, hitNode, localBounds, screenMat, toScreen, toWorld, traceNode, type View } from "./geometry";
 import { dragPoint, drawPathEditor, hitPath, toLocal, type PathHit } from "./pathEdit";
-import { snapBox, snapTargets, type Guide, type SnapTargets } from "./snap";
+import { gridStep, snapBox, snapPoint, snapTargets, type Guide, type SnapTargets } from "./snap";
 import type { Bounds, PathNode } from "@kinetra/core";
 
 const HANDLES: [number, number][] = [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]];
@@ -22,8 +22,8 @@ type Drag =
   | { kind: "move"; wx: number; wy: number; nodes: { id: string; x: number; y: number }[]; key: string; moved: boolean; box0: Bounds | null; targets: SnapTargets }
   | { kind: "vertex"; hit: Exclude<PathHit, null | { kind: "segment" }>; key: string }
   | { kind: "marquee"; wx: number; wy: number; cx: number; cy: number; additive: boolean }
-  | { kind: "create"; type: ShapeTool; wx: number; wy: number; cx: number; cy: number }
-  | { kind: "scale"; id: string; u: number; v: number; node0: AnimaNode; inv0: ReturnType<typeof invert>; a0: { x: number; y: number }; key: string }
+  | { kind: "create"; type: ShapeTool; wx: number; wy: number; cx: number; cy: number; targets: SnapTargets }
+  | { kind: "scale"; id: string; u: number; v: number; node0: AnimaNode; inv0: ReturnType<typeof invert>; a0: { x: number; y: number }; key: string; targets: SnapTargets | null }
   | { kind: "rotate"; id: string; cx: number; cy: number; a0: number; r0: number; key: string }
   | { kind: "penHandle"; index: number };
 
@@ -65,7 +65,7 @@ function isVisibleChain(doc: AnimaDocument, id: string): boolean {
 function orientedBox(doc: AnimaDocument, id: string, v: View) {
   const n = doc.nodes[id];
   if (!n) return null;
-  if (n.type === "group") {
+  if (n.type === "group" || n.type === "instance") {
     const b = nodeBounds(doc, id);
     if (!b) return null;
     const p = (x: number, y: number) => toScreen(v, x, y);
@@ -98,8 +98,7 @@ function handleAt(doc: AnimaDocument, sx: number, sy: number): { kind: "scale"; 
 
 /** Even document grid over the artboard, coarser as you zoom out so lines never crowd. View only, never exported. */
 function drawGrid(ctx: CanvasRenderingContext2D, doc: AnimaDocument, v: View) {
-  let step = 10;
-  while (step * v.zoom < 12) step *= step.toString()[0] === "2" ? 2.5 : 2;
+  const step = gridStep(v.zoom);
   const a = toScreen(v, 0, 0), b = toScreen(v, doc.width, doc.height);
   ctx.save();
   ctx.strokeStyle = colors.grid;
@@ -389,7 +388,6 @@ export function Canvas() {
   };
 
   // State machine preview: the canvas behaves like the player, pointer events go to listeners, nothing is editable.
-  const previewHover = useRef<string | null>(null);
   const previewPointer = (e: React.PointerEvent, kind: "move" | "down" | "up") => {
     const rt = smRuntime;
     if (!rt) return;
@@ -409,10 +407,7 @@ export function Canvas() {
     }
     cv.current!.style.cursor = over ? "pointer" : "default";
     if (kind === "move") {
-      if (hit === previewHover.current) return;
-      if (previewHover.current) rt.pointer("leave", previewHover.current);
-      if (hit) rt.pointer("enter", hit);
-      previewHover.current = hit;
+      if (!rt.hover(hit)) return;
     } else if (hit) {
       rt.pointer(kind, hit);
       if (kind === "up") rt.pointer("click", hit);
@@ -469,7 +464,9 @@ export function Canvas() {
       return draw();
     }
     if (ui.tool !== "select") {
-      drag.current = { kind: "create", type: ui.tool, wx: w.x, wy: w.y, cx: w.x, cy: w.y };
+      const targets = targetsFor(doc, []);
+      const p = snapTo(e, w, targets);
+      drag.current = { kind: "create", type: ui.tool, wx: p.x, wy: p.y, cx: p.x, cy: p.y, targets };
       return;
     }
     const h = handleAt(doc, s.x, s.y);
@@ -479,8 +476,8 @@ export function Canvas() {
       const n = doc.nodes[id]!;
       const key = `xf-${Date.now()}`;
       if (h.kind === "scale") {
-        if (n.type === "group") return; // groups scale via their transform in the inspector
-        drag.current = { kind: "scale", id, u: h.u, v: h.v, node0: clone(n), inv0: invert(worldMatrix(doc, id)), a0: anchorWorld(doc, n, 1 - h.u, 1 - h.v), key };
+        if (n.type === "group" || n.type === "instance") return; // groups scale via their transform in the inspector
+        drag.current = { kind: "scale", id, u: h.u, v: h.v, node0: clone(n), inv0: invert(worldMatrix(doc, id)), a0: anchorWorld(doc, n, 1 - h.u, 1 - h.v), key, targets: upright(doc, id) ? targetsFor(doc, [id]) : null };
       } else {
         const pw = n.parent ? worldMatrix(doc, n.parent) : ([1, 0, 0, 1, 0, 0] as const);
         const c = apply([...pw] as never, n.transform.x, n.transform.y);
@@ -500,11 +497,23 @@ export function Canvas() {
       const box0 = bs.length
         ? { x: Math.min(...bs.map((b) => b.x)), y: Math.min(...bs.map((b) => b.y)), width: Math.max(...bs.map((b) => b.x + b.width)) - Math.min(...bs.map((b) => b.x)), height: Math.max(...bs.map((b) => b.y + b.height)) - Math.min(...bs.map((b) => b.y)) }
         : null;
-      drag.current = { kind: "move", wx: w.x, wy: w.y, nodes: movable.map((id) => ({ id, x: doc.nodes[id]!.transform.x, y: doc.nodes[id]!.transform.y })), key: `move-${Date.now()}`, moved: false, box0, targets: snapTargets(doc, movable) };
+      drag.current = { kind: "move", wx: w.x, wy: w.y, nodes: movable.map((id) => ({ id, x: doc.nodes[id]!.transform.x, y: doc.nodes[id]!.transform.y })), key: `move-${Date.now()}`, moved: false, box0, targets: targetsFor(doc, movable) };
     } else {
       if (!e.shiftKey) run("select.set", { ids: [] });
       drag.current = { kind: "marquee", wx: w.x, wy: w.y, cx: w.x, cy: w.y, additive: e.shiftKey };
     }
+  };
+
+  const targetsFor = (doc: AnimaDocument, exclude: string[]) => snapTargets(doc, exclude, getWorkspace().grid ? gridStep(getUi().zoom) : undefined);
+  /** Snapping is on in the toolbar and not held off with Ctrl or Cmd. */
+  const snapping = (e: { ctrlKey: boolean; metaKey: boolean }) => getWorkspace().snap && !(e.ctrlKey || e.metaKey);
+  /** Move a dragged point onto the nearest target and show its guides. */
+  const snapTo = (e: React.PointerEvent, p: { x: number; y: number }, targets: SnapTargets, axes?: { x: boolean; y: boolean }) => {
+    guides.current = [];
+    if (!snapping(e)) return p;
+    const sn = snapPoint(p, targets, 6 / getUi().zoom, axes);
+    guides.current = sn.guides;
+    return { x: p.x + sn.dx, y: p.y + sn.dy };
   };
 
   const onMove = (e: React.PointerEvent) => {
@@ -555,7 +564,7 @@ export function Canvas() {
         if (!d.moved && Math.hypot(dx, dy) * v.zoom < 2) return;
         d.moved = true;
         guides.current = [];
-        if (d.box0 && !(e.ctrlKey || e.metaKey)) {
+        if (d.box0 && snapping(e)) {
           const sn = snapBox({ ...d.box0, x: d.box0.x + dx, y: d.box0.y + dy }, d.targets, 6 / v.zoom);
           dx += sn.dx;
           dy += sn.dy;
@@ -579,9 +588,10 @@ export function Canvas() {
         run("select.set", { ids });
         break;
       }
-      case "create":
-        d.cx = w.x;
-        d.cy = w.y;
+      case "create": {
+        const p = e.shiftKey ? w : snapTo(e, w, d.targets);
+        d.cx = p.x;
+        d.cy = p.y;
         if (e.shiftKey && (d.type === "rect" || d.type === "ellipse")) {
           const m = Math.max(Math.abs(d.cx - d.wx), Math.abs(d.cy - d.wy));
           d.cx = d.wx + Math.sign(d.cx - d.wx || 1) * m;
@@ -589,8 +599,11 @@ export function Canvas() {
         }
         draw();
         break;
+      }
       case "scale":
-        scaleTo(doc, d, w, e.shiftKey);
+        guides.current = [];
+        // Keeping proportions leaves no free axis to snap; turned layers have edges that no guide can meet.
+        scaleTo(doc, d, d.targets && !e.shiftKey ? snapTo(e, w, d.targets, { x: d.u !== 0.5, y: d.v !== 0.5 }) : w, e.shiftKey);
         break;
       case "rotate": {
         let deg = d.r0 + ((Math.atan2(w.y - d.cy, w.x - d.cx) - d.a0) * 180) / Math.PI;
@@ -649,6 +662,7 @@ export function Canvas() {
     if (!hit) return;
     const n = doc.nodes[hit]!;
     if (n.locked) return;
+    if (n.type === "instance") return void run("select.set", { ids: [n.source] });
     if (n.type === "text") return setTextEdit(n.id);
     if (n.type === "rect" || n.type === "ellipse" || n.type === "polygon" || n.type === "star") run("node.convertToPath", { id: n.id });
     if (n.type === "path" || editor.doc.nodes[n.id]?.type === "path") {
@@ -664,6 +678,8 @@ export function Canvas() {
     const w = toWorld(view(), e.clientX - r.left, e.clientY - r.top);
     const asset = e.dataTransfer.getData(ASSET_MIME);
     if (asset) return placeImage(asset, w);
+    const component = e.dataTransfer.getData(COMPONENT_MIME);
+    if (component) return void run("component.place", { component, x: Math.round(w.x), y: Math.round(w.y) });
     for (const f of Array.from(e.dataTransfer.files)) await importFile(f, w);
   };
 
@@ -696,10 +712,7 @@ export function Canvas() {
         onPointerLeave={() => {
           hover.current = null;
           draw();
-          if (!smRuntime || !previewHover.current) return;
-          smRuntime.pointer("leave", previewHover.current);
-          previewHover.current = null;
-          refresh();
+          if (smRuntime?.hover(null)) refresh();
         }}
         onWheel={onWheel}
         onDoubleClick={onDoubleClick}
@@ -716,6 +729,12 @@ const round = (v: number) => Math.round(v * 100) / 100;
 
 function createRect(d: { wx: number; wy: number; cx: number; cy: number }) {
   return { cx: (d.wx + d.cx) / 2, cy: (d.wy + d.cy) / 2, w: Math.abs(d.cx - d.wx), h: Math.abs(d.cy - d.wy) };
+}
+
+/** Edges run along the axes, so they can sit on a guide. */
+function upright(doc: AnimaDocument, id: string): boolean {
+  const m = worldMatrix(doc, id);
+  return Math.abs(m[1]) < 1e-6 && Math.abs(m[2]) < 1e-6;
 }
 
 function scaleTo(doc: AnimaDocument, d: Extract<Drag, { kind: "scale" }>, w: { x: number; y: number }, uniform: boolean) {

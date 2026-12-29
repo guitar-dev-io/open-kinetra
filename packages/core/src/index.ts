@@ -7,6 +7,7 @@ export * from "./animation.js";
 export * from "./geometry.js";
 export * from "./render.js";
 export * from "./lottie.js";
+export * from "./lottie-import.js";
 export * from "./schema.js";
 export * from "./editor.js";
 export * from "./commands.js";
@@ -15,14 +16,22 @@ export * from "./svg-import.js";
 export * from "./statemachine.js";
 export * from "./commands-sm.js";
 export * from "./embed.js";
+export * from "./instances.js";
+export * from "./commands-component.js";
+export * from "./video.js";
+export * from "./artboards.js";
+export * from "./commands-artboard.js";
+export * from "./dotlottie.js";
 
+import { artboardCommands } from "./commands-artboard.js";
 import { coreCommands } from "./commands.js";
 import { editCommands } from "./commands-edit.js";
+import { componentCommands } from "./commands-component.js";
 import { smCommands } from "./commands-sm.js";
 import { Editor } from "./editor.js";
 import type { AnimaDocument } from "./types.js";
 
-export const ANIMA_VERSION = "0.2.0";
+export const ANIMA_VERSION = "0.3.0";
 /** Product name shown to people. Internal ids (`anima` CLI alias, `.anima` files, MCP tool names, bridge) keep the old name. */
 export const PRODUCT_NAME = "Kinetra";
 export const TAGLINE = "Open Source. Infinite Motion.";
@@ -31,5 +40,5 @@ export const ATTRIBUTION = "Based on RaveAnima by Dias Zhumagaliyev: https://dia
 
 /** An editor with every built-in command registered. */
 export function createEditor(doc?: AnimaDocument): Editor {
-  return new Editor([...coreCommands, ...editCommands, ...smCommands], doc);
+  return new Editor([...coreCommands, ...editCommands, ...componentCommands, ...smCommands, ...artboardCommands], doc);
 }

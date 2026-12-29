@@ -54,6 +54,28 @@ describe("state machines", () => {
     expect(rt.interactiveNodes().has(id)).toBe(true);
   });
 
+  it("moving between children of a group does not leave and re-enter the group", () => {
+    const ed = createEditor();
+    const [a, b, outside] = [0, 1, 2].map(() => ed.execute<{ id: string }>("node.add", { type: "rect", props: { width: 10, height: 10 } }).id) as [string, string, string];
+    const g = ed.execute<{ id: string }>("node.group", { ids: [a, b] }).id;
+    ed.execute("sm.new", { name: "S" });
+    for (const name of ["enters", "childLeft"]) ed.execute("sm.addInput", { name, type: "bool" });
+    ed.execute("sm.addListener", { nodeId: g, event: "enter", input: "enters", action: "toggle" });
+    ed.execute("sm.addListener", { nodeId: a, event: "leave", input: "childLeft", action: "set", value: true });
+    const rt = new StateMachineRuntime(ed.doc);
+    expect(rt.hover(a)).toBe(true);
+    expect(rt.inputs.get("enters")).toBe(true);
+    expect(rt.hover(a)).toBe(false);
+    rt.hover(b);
+    expect(rt.inputs.get("enters")).toBe(true); // a second enter would toggle it back
+    expect(rt.inputs.get("childLeft")).toBe(true);
+    rt.hover(outside);
+    rt.hover(b);
+    expect(rt.inputs.get("enters")).toBe(false);
+    expect(rt.hover(null)).toBe(true);
+    expect(rt.hover(null)).toBe(false);
+  });
+
   it("explains mistakes", () => {
     const { ed } = button();
     expect(() => ed.execute("sm.addTransition", { from: "Idle", to: "Nope", conditions: [{ input: "hover" }] })).toThrow(/State "Nope" not found/);

@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ANIMATABLE_PROPS, EASE_NAMES, getProp } from "@kinetra/core";
-import { currentValue, editor, getUi, run, setTime, setUi, useStore, useStructure, useValue, type SelectedKey } from "../store";
+import { currentValue, editor, getUi, run, setTime, copyKeys, hasCopiedKeys, pasteClipboard, setUi, useStore, useStructure, type SelectedKey } from "../store";
 import { buildRows, moveKeys, parseTimecode, propName, rulerSteps, timecode, type Row } from "../timeline";
 import { Icon, PlayIcon, TransportIcon } from "../icons";
 import { IconButton, Switch } from "../ui/controls";
@@ -10,6 +10,8 @@ import { Thumb } from "../ui/Thumb";
 import { tip } from "../ui/Tooltip";
 import { BottomTabs } from "./BottomTabs";
 import { easeLabel, findKey, liveKeys, setEase } from "./EaseEditor";
+import { Graph } from "./Graph";
+import { deleteSelectedKeys, pressKeys, refsAt, RowKey, sameKey, track } from "./keys";
 
 const PAD = 28;
 const ROW = 30;
@@ -17,18 +19,10 @@ const HEAD = 28;
 const MAX_ZOOM = 40;
 
 const activeAnim = () => editor.doc.animations.find((a) => a.id === editor.doc.activeAnimation);
-const sameKey = (a: SelectedKey, b: SelectedKey) => a.nodeId === b.nodeId && a.prop === b.prop && Math.abs(a.time - b.time) < 1e-6;
-const refsAt = (row: Row, time: number): SelectedKey[] => row.props.map((prop) => ({ nodeId: row.nodeId, prop, time })).filter((k) => findKey(k));
 
 export function togglePlay() {
   if (activeAnim()) setUi({ playing: !getUi().playing, mode: "animate" });
 }
-
-export const deleteSelectedKeys = () => {
-  const keys = liveKeys();
-  if (keys.length) editor.batch(keys.map((k) => ({ command: "keyframe.delete", params: { ...k } })));
-  setUi({ selectedKeys: [] });
-};
 
 function animationMenu(rename: () => void): MenuItem[] {
   const { animations, activeAnimation } = editor.doc;
@@ -79,7 +73,7 @@ function TimeField() {
   );
 }
 
-function Controls({ zoom, onZoom }: { zoom: number; onZoom: (z: number) => void }) {
+function Controls({ zoom, onZoom, graph, onGraph }: { zoom: number; onZoom: (z: number) => void; graph: boolean; onGraph: () => void }) {
   useStructure();
   const [renaming, setRenaming] = useState(false);
   const { playing } = getUi();
@@ -132,6 +126,9 @@ function Controls({ zoom, onZoom }: { zoom: number; onZoom: (z: number) => void 
           </Dropdown>
         )}
       </span>
+      <button type="button" className={`ib ${graph ? "on" : ""}`} aria-pressed={graph} onClick={onGraph} {...tip("Graph editor")}>
+        <Icon name="curve" size={16} />
+      </button>
       <span className="grow" />
       {renaming ? (
         <div className="field">
@@ -188,11 +185,16 @@ export const Timeline = memo(function Timeline() {
   const anim = activeAnim();
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
+  const [height, setHeight] = useState(200);
+  const [graph, setGraph] = useState(false);
   const [zoom, setZoomState] = useState(1);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   useEffect(() => {
-    const ro = new ResizeObserver(([e]) => setWidth(e!.contentRect.width));
+    const ro = new ResizeObserver(([e]) => {
+      setWidth(e!.contentRect.width);
+      setHeight(e!.contentRect.height);
+    });
     ro.observe(scroller.current!);
     return () => ro.disconnect();
   }, []);
@@ -241,16 +243,6 @@ export const Timeline = memo(function Timeline() {
   }, []);
 
   const laneX = (clientX: number) => clientX - scroller.current!.getBoundingClientRect().left + scroller.current!.scrollLeft - names;
-  const track = (move: (e: PointerEvent) => void, done?: () => void) => {
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      done?.();
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-
   const scrub = (e: React.PointerEvent) => {
     if (!anim || e.button !== 0) return;
     setUi({ playing: false, ...(e.shiftKey ? {} : { selectedKeys: [] }) });
@@ -281,13 +273,8 @@ export const Timeline = memo(function Timeline() {
     e.stopPropagation();
     if (e.button !== 0) return;
     const refs = refsAt(row, time);
-    const cur = liveKeys();
-    const inSel = refs.every((k) => cur.some((x) => sameKey(x, k)));
-    if (e.shiftKey) {
-      const rest = cur.filter((x) => !refs.some((k) => sameKey(x, k)));
-      return setUi({ selectedKeys: inSel ? rest : [...rest, ...refs] });
-    }
-    const keys = inSel ? [...cur.filter((x) => !refs.some((k) => sameKey(x, k))), ...refs] : refs;
+    const keys = pressKeys(refs, e.shiftKey);
+    if (!keys) return;
     if (editor.state.selection.length !== 1 || editor.state.selection[0] !== row.nodeId) run("select.set", { ids: [row.nodeId] });
     setUi({ playing: false, selectedKeys: keys });
     setTime(time);
@@ -316,6 +303,8 @@ export const Timeline = memo(function Timeline() {
       { heading: "Easing to the next key" },
       ...EASE_NAMES.map((n) => ({ label: easeLabel(n), checked: ease === n, onSelect: () => setEase(n) })),
       "-",
+      { label: "Copy", icon: "copy", keys: "Mod+C", onSelect: () => copyKeys() },
+      ...(hasCopiedKeys() ? [{ label: "Paste at the playhead", keys: "Mod+V", onSelect: pasteClipboard }] : []),
       { label: "Delete keyframe", icon: "trash", keys: "Del", danger: true, onSelect: deleteSelectedKeys },
     ]);
   };
@@ -331,7 +320,7 @@ export const Timeline = memo(function Timeline() {
 
   return (
     <section className="time-panel" aria-label="Timeline">
-      <Controls zoom={zoom} onZoom={setZoom} />
+      <Controls zoom={zoom} onZoom={setZoom} graph={graph} onGraph={() => setGraph(!graph)} />
       <div className="tl" ref={scroller}>
         {!anim ? (
           <div className="tl-empty">
@@ -355,22 +344,28 @@ export const Timeline = memo(function Timeline() {
               </div>
             </div>
             <Playhead tx={tx} scroller={scroller} names={names} />
-            {rows.length === 0 && <p className="hint pad">Select a layer and press <kbd>K</kbd>, or edit it in Animate mode, to add keyframes.</p>}
-            {rows.map((r) => (
-              <TrackRow
-                key={r.key}
-                row={r}
-                color={colorOf(r.nodeId)}
-                laneW={laneW}
-                tx={tx}
-                selected={selected}
-                active={editor.state.selection.includes(r.nodeId)}
-                onToggle={() => setExpanded({ ...expanded, [r.key]: !r.open })}
-                onScrub={scrub}
-                onKey={grabKey}
-                onKeyMenu={keyMenu}
-              />
-            ))}
+            {graph ? (
+              <Graph height={Math.max(90, height - HEAD)} laneW={laneW} tx={tx} xt={xt} snap={snap} laneX={laneX} selected={selected} onKeyMenu={keyMenu} />
+            ) : (
+              <>
+                {rows.length === 0 && <p className="hint pad">Select a layer and press <kbd>K</kbd>, or edit it in Animate mode, to add keyframes.</p>}
+                {rows.map((r) => (
+                  <TrackRow
+                    key={r.key}
+                    row={r}
+                    color={colorOf(r.nodeId)}
+                    laneW={laneW}
+                    tx={tx}
+                    selected={selected}
+                    active={editor.state.selection.includes(r.nodeId)}
+                    onToggle={() => setExpanded({ ...expanded, [r.key]: !r.open })}
+                    onScrub={scrub}
+                    onKey={grabKey}
+                    onKeyMenu={keyMenu}
+                  />
+                ))}
+              </>
+            )}
             {box && <span className="tl-box" style={{ left: names + box.x, top: HEAD + box.y, width: box.w, height: box.h }} />}
           </div>
         )}
@@ -393,6 +388,7 @@ function trackMenu(row: Row): MenuItem[] {
           { label: `Remove ${row.label.toLowerCase()} track`, icon: "trash", danger: true, onSelect: () => editor.batch(row.props.map((prop) => ({ command: "track.delete", params: { nodeId: id, prop } }))) },
         ] as MenuItem[])
       : []),
+    ...(hasCopiedKeys() ? ([{ label: "Paste keyframes", icon: "copy", onSelect: () => (run("select.set", { ids: [id] }), pasteClipboard()) }] as MenuItem[]) : []),
     { heading: "Add property" },
     ...free.map((p) => ({ label: propName(p), onSelect: () => key([p]) })),
   ];
@@ -456,24 +452,5 @@ function TrackRow({ row, color, laneW, tx, selected, active, onToggle, onScrub, 
         })}
       </div>
     </div>
-  );
-}
-
-/** Keyframe toggle for a track. Re-renders only when the playhead lands on or leaves a key. */
-function RowKey({ row }: { row: Row }) {
-  const here = useValue(() => row.times.some((t) => Math.abs(t - editor.state.time) < 1e-3));
-  return (
-    <IconButton
-      icon="keyframe"
-      size={11}
-      className={`small rowkey ${here ? "here" : ""}`}
-      label={here ? "Remove keyframe" : "Add keyframe at the playhead"}
-      onClick={(e) => {
-        e.stopPropagation();
-        const time = here ? row.times.find((t) => Math.abs(t - editor.state.time) < 1e-3)! : +editor.state.time.toFixed(4);
-        if (here) editor.batch(refsAt(row, time).map((k) => ({ command: "keyframe.delete", params: { ...k } })));
-        else editor.batch(row.props.map((prop) => ({ command: "keyframe.set", params: { nodeId: row.nodeId, prop, time, value: currentValue(row.nodeId, prop) } })));
-      }}
-    />
   );
 }

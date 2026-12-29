@@ -1,4 +1,5 @@
-import { memo } from "react";
+import { memo, useEffect, useRef } from "react";
+import { artboardSummary, openArtboardOf } from "@kinetra/core";
 import { Canvas } from "../canvas/Canvas";
 import { fitView } from "../canvas/viewport";
 import { editor, getUi, run, setTime, setUi, smRuntime, useStore, useStructure, useValue } from "../store";
@@ -14,15 +15,18 @@ import { togglePlay } from "./Timeline";
 export const Stage = memo(function Stage() {
   useStructure();
   const ui = getUi();
-  const { doc } = editor;
+  const open = openArtboardOf(editor.doc).id;
+  const shown = useRef(open);
+  useEffect(() => {
+    if (shown.current !== open) fitView();
+    shown.current = open;
+  }, [open]);
   return (
     <main className={`stage ${ui.preview ? "clean" : ""}`}>
       <Canvas />
       {!ui.preview && (
         <div className="stage-head">
-          <button type="button" className="btn ghost mini" onClick={fitView} {...tip("Fit artboard", "Shift+1")}>
-            {doc.name} <small>{doc.width} x {doc.height}</small>
-          </button>
+          <ArtboardMenu />
           {ui.smPreview ? <SmBadge /> : ui.mode === "animate" && <span className="badge">Edits create keyframes</span>}
           <span className="grow" />
           {ui.focus && (
@@ -38,6 +42,30 @@ export const Stage = memo(function Stage() {
     </main>
   );
 });
+
+function ArtboardMenu() {
+  const { doc } = editor;
+  const all = artboardSummary(doc);
+  const at = all.findIndex((b) => b.open);
+  const { id, name } = all[at]!;
+  const items = (): MenuItem[] => [
+    { heading: "Artboards" },
+    ...all.map((b) => ({ label: `${b.name}  ${b.width} x ${b.height}`, checked: b.open, onSelect: () => b.open || run("artboard.select", { id: b.id }) })),
+    "-",
+    { label: "New artboard", icon: "plus", onSelect: () => run("artboard.add") },
+    { label: "Duplicate artboard", icon: "copy", onSelect: () => run("artboard.duplicate") },
+    { label: "Move up", icon: "arrowUp", disabled: at === 0, onSelect: () => run("artboard.update", { index: at - 1 }) },
+    { label: "Move down", icon: "arrowDown", disabled: at === all.length - 1, onSelect: () => run("artboard.update", { index: at + 1 }) },
+    { label: "Delete artboard", icon: "trash", danger: true, disabled: all.length < 2, onSelect: () => run("artboard.delete", { id }) },
+    "-",
+    { label: "Fit artboard", keys: "Shift+1", onSelect: fitView },
+  ];
+  return (
+    <Dropdown className="btn ghost mini" items={items} {...tip("Artboards")}>
+      {all.length > 1 ? name : doc.name} <small>{doc.width} x {doc.height}</small> <Icon name="chevron" size={11} />
+    </Dropdown>
+  );
+}
 
 function SmBadge() {
   const state = useValue(() => smRuntime?.current.state.name ?? "");

@@ -8,13 +8,13 @@ Research log: [RESEARCH.md](RESEARCH.md). Recon of Rive: [replica/recon.md](repl
 - `packages/core` (TS, no DOM): `types.ts` document model (plain JSON, ids `n1`, `a1`), `editor.ts` command registry
   + snapshot undo (`historyKey` coalesces drags, `batch` is atomic), `commands.ts` every command (zod params, they are
   the API for UI, CLI, MCP and bridge), `animation.ts` evaluate/loop, `easing.ts`, `geometry.ts`, `render.ts`
-  (Canvas2D subset + SVG), `lottie.ts`.
+  (Canvas2D subset + SVG), `artboards.ts` (open artboard = the document's own fields, others parked in `artboards[].content`), `lottie.ts` (export), `lottie-import.ts`, `dotlottie.ts`, `video.ts` (export plan), `instances.ts` (components: instances resolve to copies at evaluate time).
 - `packages/headless`: `render.ts` (@napi-rs/canvas PNG, contact sheet, ffmpeg video), `mcp.ts`, `cli.ts`, `backend.ts`
   (LocalBackend in-process, BridgeBackend -> desktop window). Build: `node build.mjs` -> `dist/anima.js`.
 - `apps/desktop`: React UI (`src/store.ts` is the hub: `editProp` = design edit or auto-key in Animate mode),
   `src/canvas/Canvas.tsx` (tools, selection, handles, pen; no layout), `src/canvas/viewport.ts` (pan and zoom), `src/panels/*`,
-  `src/ui/*` (menus, tooltips, fields), `src/workspace.ts` (remembered layout and theme), `src/timeline.ts` (pure timeline logic),
-  `src/agent.ts` (serves and logs bridge requests), `src/platform.ts` (Tauri IPC, export). Rust `src-tauri/src/main.rs`: files, video_start/frame/finish -> ffmpeg, bridge HTTP on 127.0.0.1:47900.
+  `src/ui/*` (menus, tooltips, fields), `src/workspace.ts` (remembered layout and theme), `src/timeline.ts` (pure timeline and graph editor logic),
+  `src/agent.ts` (serves and logs bridge requests), `src/prompts.ts` (prompts waiting for an agent), `src/platform.ts` (Tauri IPC, export). Rust `src-tauri/src/main.rs`: files, video_start/frame/finish -> ffmpeg, bridge HTTP on 127.0.0.1:47900.
 
 ## Rules
 - Clean-room: learn Rive from public docs and the MIT runtime only. Never decompile or copy the Rive editor.

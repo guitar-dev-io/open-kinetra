@@ -23,7 +23,7 @@ function projectMenu(): MenuItem[] {
   return [
     { label: "New", icon: "docPlus", keys: "Mod+N", onSelect: newDocument },
     { label: "Open", icon: "folder", keys: "Mod+O", onSelect: openDocument },
-    { label: "Import SVG or image", icon: "photo", keys: "Mod+I", onSelect: pickAndImport },
+    { label: "Import SVG, Lottie or image", icon: "photo", keys: "Mod+I", onSelect: pickAndImport },
     "-",
     { label: "Save", icon: "save", keys: "Mod+S", onSelect: () => saveDocument() },
     { label: "Save as", keys: "Mod+Shift+S", onSelect: () => saveDocument(true) },
@@ -176,6 +176,7 @@ export const Toolbar = memo(function Toolbar() {
       <ZoomMenu />
       <span className="grow" />
       <IconButton icon="grid" label="Artboard grid" keys="G" on={ws.grid} onClick={() => setWorkspace({ grid: !ws.grid })} />
+      <IconButton icon="magnet" label="Snapping" keys="Shift+G" on={ws.snap} onClick={() => setWorkspace({ snap: !ws.snap })} />
       <span className="vr" />
       <IconButton icon="panelLeft" label="Layers panel" on={sideShown("left", narrow)} onClick={() => showSide("left", !sideShown("left"))} />
       <IconButton icon="panelBottom" label="Timeline panel" on={ws.bottom} onClick={() => setWorkspace({ bottom: !ws.bottom })} />

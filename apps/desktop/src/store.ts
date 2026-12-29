@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { createEditor, evaluate, getProp, loadImages, setTextMeasurer, StateMachineRuntime, type AnimaDocument, type NodePatchInput } from "@kinetra/core";
+import { openArtboardOf, clone, createEditor, evaluate, getProp, setProp, loadImages, resolveInstances, setTextMeasurer, StateMachineRuntime, type AnimaDocument, type NodePatchInput } from "@kinetra/core";
 
 export type Tool = "select" | "rect" | "ellipse" | "polygon" | "star" | "pen" | "text" | "hand" | "zoom";
 export type Mode = "design" | "animate";
@@ -109,8 +109,16 @@ const subscribe = (l: () => void) => {
   return () => void listeners.delete(l);
 };
 const VIEW_KEYS = new Set(["zoom", "panX", "panY"]);
+let artboard = "b0";
 editor.subscribe(() => {
   syncImages();
+  // Commands, undo and agents can all open another artboard: drop what pointed into the previous one.
+  const open = openArtboardOf(editor.doc).id;
+  if (open !== artboard) {
+    artboard = open;
+    smRuntime = null;
+    ui = { ...ui, selectedKeys: [], editPath: null, renaming: null, smPreview: false, activeSm: null };
+  }
   if (ui.editPath && editor.doc.nodes[ui.editPath]?.type !== "path") ui = { ...ui, editPath: null };
   bump();
 });
@@ -188,7 +196,7 @@ let viewCache: { v: number; doc: AnimaDocument } | null = null;
 export function viewDoc(): AnimaDocument {
   if (viewCache && viewCache.v === version) return viewCache.doc;
   const d = editor.doc;
-  const doc = ui.smPreview && smRuntime ? smRuntime.evaluate() : ui.mode === "animate" && d.activeAnimation ? evaluate(d, editor.state.time) : d;
+  const doc = ui.smPreview && smRuntime ? smRuntime.evaluate() : ui.mode === "animate" && d.activeAnimation ? evaluate(d, editor.state.time) : resolveInstances(d);
   viewCache = { v: version, doc };
   return doc;
 }
@@ -202,7 +210,13 @@ export function patchFor(nodeId: string, prop: string, value: unknown): NodePatc
     if (rest[0] === "color") return { fill: value as string };
     return { fill: { ...(node.fill as object), [rest[0]!]: value } as never };
   }
+  if (head === "paints") {
+    const paints = clone(node.paints);
+    setProp({ paints }, prop, value);
+    return { paints };
+  }
   if (head === "stroke") {
+    if (rest.length > 1 && rest[0] === "dash") return { stroke: { dash: (node.stroke?.dash ?? []).map((d, i) => (i === Number(rest[1]) ? (value as number) : d)) } };
     if (rest.join(".") === "paint.color") return { stroke: { paint: value as string } };
     return { stroke: { [rest[0]!]: value } as never };
   }
@@ -215,7 +229,9 @@ export function patchFor(nodeId: string, prop: string, value: unknown): NodePatc
  * (adding a 0s key with the rest value first so the motion starts from the design).
  */
 export function editProp(nodeId: string, prop: string, value: unknown, historyKey?: string) {
-  if (ui.mode === "animate" && editor.doc.activeAnimation) {
+  // Instance timing is a setting, not something that moves.
+  const fixed = prop === "delay" || prop === "speed";
+  if (ui.mode === "animate" && editor.doc.activeAnimation && !fixed) {
     const t = +editor.state.time.toFixed(4);
     const anim = editor.doc.animations.find((a) => a.id === editor.doc.activeAnimation)!;
     const hasTrack = anim.tracks.some((tr) => tr.nodeId === nodeId && tr.prop === prop);
@@ -280,7 +296,43 @@ export function clearAutosave() {
 
 // ---------- clipboard ----------
 let clipboard: unknown = null;
+/** Copy the keyframes selected in the timeline. */
+export async function copyKeys(cut = false): Promise<boolean> {
+  const anim = editor.doc.animations.find((a) => a.id === editor.doc.activeAnimation);
+  const keys = ui.selectedKeys.filter((k) => anim?.tracks.some((t) => t.nodeId === k.nodeId && t.prop === k.prop && t.keys.some((x) => Math.abs(x.time - k.time) < 1e-6)));
+  const r = keys.length ? run<{ clip: unknown }>("keyframe.copy", { keys }) : undefined;
+  if (!r) return false;
+  clipboard = r.clip;
+  if (cut) {
+    editor.batch(keys.map((k) => ({ command: "keyframe.delete", params: { ...k } })));
+    setUi({ selectedKeys: [] });
+  }
+  toast(`${cut ? "Cut" : "Copied"} ${keys.length} keyframe${keys.length > 1 ? "s" : ""}`);
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(r.clip));
+  } catch {
+    /* the in-app copy still works */
+  }
+  return true;
+}
+const formatOf = (v: unknown) => (v as { format?: string } | null)?.format;
+export const hasCopiedKeys = () => formatOf(clipboard) === "anima-keys";
+
+/** A clip of one layer goes to the selected layers, several layers get their own keys back. */
+function pasteKeys(clip: unknown) {
+  const { keys } = clip as { keys: { nodeId: string }[] };
+  const one = new Set(keys.map((k) => k.nodeId)).size === 1;
+  const sel = editor.state.selection;
+  const r = run<{ keys: SelectedKey[]; skipped?: string[] }>("keyframe.paste", { clip, ...(one && sel.length ? { nodeIds: sel } : {}) });
+  if (!r) return;
+  setUi({ mode: "animate", selectedKeys: r.keys });
+  toast(`Pasted ${r.keys.length} keyframe${r.keys.length > 1 ? "s" : ""}${r.skipped ? `, skipped ${r.skipped.length} the layer cannot have` : ""}`);
+}
+
 export async function copySelection(cut = false) {
+  // Keys win while their layer is still the selected one.
+  const last = ui.selectedKeys[ui.selectedKeys.length - 1];
+  if (last && editor.state.selection.includes(last.nodeId) && (await copyKeys(cut))) return;
   const ids = editor.state.selection;
   if (!ids.length) return;
   const r = run<{ fragment: unknown }>("node.copy", { ids });
@@ -310,10 +362,11 @@ export async function pasteClipboard() {
   if (text) {
     try {
       const parsed = JSON.parse(text);
-      if (parsed?.format === "anima-fragment") frag = parsed;
+      if (parsed?.format === "anima-fragment" || parsed?.format === "anima-keys") frag = parsed;
     } catch {
       /* not ours */
     }
   }
+  if (formatOf(frag) === "anima-keys") return pasteKeys(frag);
   if (frag) run("node.paste", { fragment: frag, offsetX: 20, offsetY: 20 });
 }

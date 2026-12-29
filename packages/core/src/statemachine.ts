@@ -1,5 +1,6 @@
 import { localTime, sampleTrack } from "./animation.js";
 import { clone } from "./doc.js";
+import { resolveInstances } from "./instances.js";
 import { getProp, interpolate, setProp } from "./props.js";
 import type { AnimaDocument, Animation, SmCondition, SmListener, SmState, SmTransition, StateMachine } from "./types.js";
 
@@ -44,9 +45,13 @@ export class StateMachineRuntime {
   readonly sm: StateMachine;
   inputs = new Map<string, boolean | number>();
   private fired = new Set<string>();
+  /** Topmost node under the pointer, see `hover`. */
+  private hovered: string | null = null;
   current: Playing;
   previous: Playing | null = null;
   private mixTime = 0;
+  /** Seconds since the machine started: instances that play their own animation ignore state changes. */
+  private wall = 0;
   private mixDuration = 0;
   /** Names of states entered, oldest first (for agents and tests). */
   readonly history: string[] = [];
@@ -139,6 +144,7 @@ export class StateMachineRuntime {
   /** Advance by dt seconds. Returns true while something is still moving. */
   advance(dt: number): boolean {
     const step = (p: Playing) => (p.time += dt * (p.state.speed || 1));
+    this.wall += dt;
     step(this.current);
     if (this.previous) {
       step(this.previous);
@@ -152,6 +158,7 @@ export class StateMachineRuntime {
   /** Nothing animates until an input changes: rest state, or a one-shot animation that has ended. */
   isSettled(): boolean {
     if (this.previous) return false;
+    if (Object.values(this.doc.nodes).some((n) => n.type === "instance" && n.animation !== null)) return false;
     const a = this.anim(this.current.state);
     if (!a || !a.tracks.length) return true;
     return a.loop === "none" && this.current.time >= a.duration;
@@ -166,7 +173,8 @@ export class StateMachineRuntime {
       return { out, a };
     };
     const cur = pose(this.current);
-    if (!this.previous) return cur.out;
+    const finish = () => resolveInstances(cur.out, { rest: this.doc, anim: cur.a, time: this.current.time, wall: this.wall });
+    if (!this.previous) return finish();
     // Crossfade: both poses start from the rest pose, so a state without animation blends back to it.
     const prev = pose(this.previous);
     const w = Math.min(1, this.mixTime / (this.mixDuration || 1));
@@ -181,21 +189,41 @@ export class StateMachineRuntime {
         /* property missing */
       }
     }
-    return cur.out;
+    return finish();
   }
 
   /** Feed a pointer event for a node (and its ancestors, so listeners on groups fire too). */
   pointer(event: SmListener["event"], nodeId: string | null): boolean {
     if (!nodeId) return false;
-    const chain = new Set<string>();
-    let cur: string | null = nodeId;
-    while (cur) {
-      chain.add(cur);
-      cur = this.doc.nodes[cur]?.parent ?? null;
-    }
+    return this.dispatch(event, this.chain(nodeId));
+  }
+
+  /**
+   * Report the topmost node under the pointer (null when it is over nothing). Fires leave and enter only for
+   * nodes whose hover state changed, so moving between two children of a group does not re-enter the group.
+   * Returns true when the node differs from the last call.
+   */
+  hover(nodeId: string | null): boolean {
+    if (nodeId === this.hovered) return false;
+    const before = this.chain(this.hovered);
+    const after = this.chain(nodeId);
+    this.hovered = nodeId;
+    this.dispatch("leave", new Set([...before].filter((id) => !after.has(id))));
+    this.dispatch("enter", new Set([...after].filter((id) => !before.has(id))));
+    return true;
+  }
+
+  /** A node and all its ancestors. */
+  private chain(nodeId: string | null): Set<string> {
+    const out = new Set<string>();
+    for (let cur = nodeId; cur; cur = this.doc.nodes[cur]?.parent ?? null) out.add(cur);
+    return out;
+  }
+
+  private dispatch(event: SmListener["event"], nodes: Set<string>): boolean {
     let hit = false;
     for (const l of this.sm.listeners) {
-      if (l.event !== event || !chain.has(l.nodeId)) continue;
+      if (l.event !== event || !nodes.has(l.nodeId)) continue;
       hit = true;
       const def = this.sm.inputs.find((i) => i.name === l.input);
       if (!def) continue;

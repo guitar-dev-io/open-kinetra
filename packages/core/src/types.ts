@@ -23,7 +23,14 @@ export interface Stroke {
   width: number;
   join: "miter" | "round" | "bevel";
   cap: "butt" | "round" | "square";
+  /** Lengths of dashes and gaps in turn, like SVG stroke-dasharray. Empty = solid. */
+  dash: number[];
+  /** Shifts the dashes along the line; animate it for marching ants. */
+  dashOffset: number;
 }
+
+/** One more fill or stroke on a layer, painted above its base `fill` and `stroke`. */
+export type PaintLayer = { kind: "fill"; paint: Paint } | ({ kind: "stroke" } & Stroke);
 
 /** Local -> parent: translate(x, y) · rotate · scale · translate(-originX, -originY). */
 export interface Transform {
@@ -63,6 +70,8 @@ interface NodeBase {
   transform: Transform;
   fill: Paint;
   stroke: Stroke | null;
+  /** Extra fills and strokes, bottom -> top, over the base ones. */
+  paints: PaintLayer[];
   /** Gaussian blur radius in document px (0 = off). */
   blur: number;
   shadow: Shadow | null;
@@ -80,6 +89,25 @@ export interface GroupNode extends NodeBase {
   children: string[]; // bottom -> top
   /** When true the bottom child is a mask: it is not drawn and clips the other children. */
   clip: boolean;
+  /** A main component: `instance` nodes can draw its children again. */
+  component: boolean;
+}
+
+/** Another copy of a component's children, with its own transform, timing and overrides. */
+export interface InstanceNode extends NodeBase {
+  type: "instance";
+  /** Id of the main component (a group with component: true). */
+  source: string;
+  /** Animation this instance plays, or null to follow whatever is playing. */
+  animation: string | null;
+  /** Seconds the motion inside starts later; loops wrap around, so it staggers copies. */
+  delay: number;
+  speed: number;
+  /** Fixed values per layer of the main: { "n3": { "fill.color": "#fff" } }. */
+  overrides: Record<string, Record<string, unknown>>;
+  /** Only on documents prepared for drawing (resolveInstances), never saved. */
+  children?: string[];
+  clip?: boolean;
 }
 
 /** Geometry of primitive shapes is centred on the local origin. */
@@ -113,7 +141,7 @@ export interface PathNode extends NodeBase, Trimmable {
   type: "path";
   points: PathPoint[];
   closed: boolean;
-  /** Extra contours drawn as part of the same shape (holes, compound paths). Not morphed. */
+  /** Extra contours drawn as part of the same shape (holes, compound paths). They morph when keyed with the same structure. */
   subpaths: Contour[];
   fillRule: "nonzero" | "evenodd";
 }
@@ -144,7 +172,7 @@ export interface ImageNode extends NodeBase {
 }
 
 export type ShapeNode = RectNode | EllipseNode | PolygonNode | StarNode | PathNode;
-export type AnimaNode = GroupNode | ShapeNode | TextNode | ImageNode;
+export type AnimaNode = GroupNode | InstanceNode | ShapeNode | TextNode | ImageNode;
 export type NodeType = AnimaNode["type"];
 
 export type EasePreset =
@@ -238,18 +266,31 @@ export interface StateMachine {
   listeners: SmListener[];
 }
 
-export interface AnimaDocument {
-  format: "anima";
-  version: 1;
-  name: string;
+/** Everything that belongs to one artboard. */
+export interface ArtboardContent {
   width: number;
   height: number;
   background: Color;
-  fps: number;
-  seq: number; // id counter: ids are short and stable ("n1", "a1") for agents
   nodes: Record<string, AnimaNode>;
   root: string[]; // bottom -> top
   animations: Animation[];
   activeAnimation: string | null;
   stateMachines: StateMachine[];
+}
+
+export interface Artboard {
+  id: string;
+  name: string;
+  /** null for the open artboard: its content is in the document itself. See artboards.ts. */
+  content: ArtboardContent | null;
+}
+
+export interface AnimaDocument extends ArtboardContent {
+  format: "anima";
+  version: 1;
+  name: string;
+  fps: number;
+  seq: number; // id counter: ids are short and stable ("n1", "a1") for agents
+  /** Empty until the file gets a second artboard. */
+  artboards: Artboard[];
 }

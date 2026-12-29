@@ -7,7 +7,8 @@ import { Modals } from "./panels/Modals";
 import { Stage } from "./panels/Stage";
 import { StateMachinePanel } from "./panels/StateMachine";
 import { StatusBar } from "./panels/StatusBar";
-import { deleteSelectedKeys, Timeline } from "./panels/Timeline";
+import { deleteSelectedKeys } from "./panels/keys";
+import { Timeline } from "./panels/Timeline";
 import { setMode, Toolbar, TopBar } from "./panels/TopBar";
 import { editor, editProp, currentValue, getUi, run, setTime, setUi, useStructure, copySelection, pasteClipboard, readAutosave, toast, type Tool } from "./store";
 import { newDocument, openDocument, saveDocument, startBridge, pickAndImport } from "./platform";
@@ -146,6 +147,7 @@ function useShortcuts() {
       if (e.key === "!" || (e.shiftKey && e.code === "Digit1")) return fitView();
       if (e.key === "?") return setUi({ shortcutsOpen: true });
       if (e.key === "Home" || e.key === "End") return setTime(e.key === "Home" ? 0 : Infinity);
+      if (k === "g" && e.shiftKey) return setWorkspace({ snap: !getWorkspace().snap });
       if (k === "g") return setWorkspace({ grid: !getWorkspace().grid });
       if (e.key === "," || e.key === ".") {
         const fps = editor.doc.fps;

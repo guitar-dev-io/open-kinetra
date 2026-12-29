@@ -1,5 +1,6 @@
 import { HISTORY_LIMIT } from "@kinetra/core";
 import { editor, refresh, run } from "./store";
+import { PromptQueue, WATCH_MS } from "./prompts";
 import { UndoOrigins } from "./undoOrigins";
 
 /** What the live bridge is really doing. "listening" means the port is open, not that an agent is connected. */
@@ -29,6 +30,8 @@ export interface BridgeParams {
   command?: string;
   params?: unknown;
   steps?: { command: string; params?: unknown }[];
+  id?: number;
+  note?: string;
 }
 
 const LOG_LIMIT = 200;
@@ -52,13 +55,47 @@ editor.subscribe((e) => origins.onChange(e.command, mutates(e.command), editor.h
 
 let idle: ReturnType<typeof setTimeout> | undefined;
 
+export const prompts = new PromptQueue();
+let unwatch: ReturnType<typeof setTimeout> | undefined;
+
+/** Change the prompt list from the panel. */
+export function editPrompts(fn: (q: PromptQueue) => void) {
+  fn(prompts);
+  refresh();
+}
+
+/** Agents look for prompts every second, so these calls stay out of the activity log and only redraw on news. */
+function servePrompt(method: string, params: BridgeParams): AgentReply {
+  try {
+    const was = prompts.watched;
+    const result = method === "prompt.next" ? prompts.next() : prompts.done(params.id, params.note);
+    if (method === "prompt.next") {
+      clearTimeout(unwatch);
+      unwatch = setTimeout(refresh, WATCH_MS + 50);
+    }
+    if (result || !was) refresh();
+    return { ok: true, result };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+interface AgentReply {
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+  /** Prompts waiting in the panel, so an agent that is busy with something else hears about them. */
+  prompts?: number;
+}
+
 /** Run one agent request on the same editor the person is using, and log what happened. */
-export function serveAgent(method: string, params: BridgeParams): { ok: boolean; result?: unknown; error?: string } {
+export function serveAgent(method: string, params: BridgeParams): AgentReply {
+  if (method === "prompt.next" || method === "prompt.done") return servePrompt(method, params);
   const id = ++seq;
   const steps = method === "batch" ? (params.steps ?? []).map((s) => s.command) : [];
   const label = method === "batch" ? `batch x${steps.length}` : (params.command ?? method);
   const t0 = performance.now();
-  let reply: { ok: boolean; result?: unknown; error?: string };
+  let reply: AgentReply;
   request = id;
   try {
     let result: unknown;
@@ -77,7 +114,7 @@ export function serveAgent(method: string, params: BridgeParams): { ok: boolean;
   setBridge({ busy: true, lastAt: Date.now() });
   clearTimeout(idle);
   idle = setTimeout(() => setBridge({ busy: false }), 600);
-  return reply;
+  return prompts.waiting ? { ...reply, prompts: prompts.waiting } : reply;
 }
 
 export const agentSteps = () => origins.agentSteps();

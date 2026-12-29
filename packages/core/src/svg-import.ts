@@ -13,6 +13,8 @@ export interface SvgStroke {
   width: number;
   join: "miter" | "round" | "bevel";
   cap: "butt" | "round" | "square";
+  dash: number[];
+  dashOffset: number;
 }
 
 export type SvgNode =
@@ -876,6 +878,8 @@ interface Style {
   strokeWidth: number;
   join: SvgStroke["join"];
   cap: SvgStroke["cap"];
+  dash: number[];
+  dashOffset: number;
   fillRule: "nonzero" | "evenodd";
   fillOpacity: number;
   strokeOpacity: number;
@@ -889,6 +893,8 @@ const DEFAULT_STYLE: Style = {
   strokeWidth: 1,
   join: "miter",
   cap: "butt",
+  dash: [],
+  dashOffset: 0,
   fillRule: "nonzero",
   fillOpacity: 1,
   strokeOpacity: 1,
@@ -902,6 +908,8 @@ const PRESENTATION = [
   "stroke-width",
   "stroke-linejoin",
   "stroke-linecap",
+  "stroke-dasharray",
+  "stroke-dashoffset",
   "fill-rule",
   "fill-opacity",
   "stroke-opacity",
@@ -954,6 +962,12 @@ function computeStyle(st: State, parent: Style, d: Record<string, string>): Styl
   }
   if ((v = get("stroke-linejoin"))) s.join = v === "round" ? "round" : v === "bevel" ? "bevel" : "miter";
   if ((v = get("stroke-linecap"))) s.cap = v === "round" ? "round" : v === "square" ? "square" : "butt";
+  if ((v = get("stroke-dasharray"))) {
+    const list = v === "none" ? [] : v.split(/[\s,]+/).filter(Boolean).map((x) => parseLength(x, diag(st)));
+    if (list.length <= 12 && list.every((x): x is number => x !== null && x >= 0)) s.dash = list.some((x) => x > 0) ? list : [];
+    else st.warn(`Invalid stroke-dasharray "${v}" ignored`);
+  }
+  if ((v = get("stroke-dashoffset"))) s.dashOffset = parseLength(v, diag(st)) ?? s.dashOffset;
   if ((v = get("fill-rule"))) s.fillRule = v === "evenodd" ? "evenodd" : "nonzero";
   if ((v = get("fill-opacity"))) s.fillOpacity = parseOpacity(v, s.fillOpacity);
   if ((v = get("stroke-opacity"))) s.strokeOpacity = parseOpacity(v, s.strokeOpacity);
@@ -1120,10 +1134,11 @@ function pathNode(st: State, name: string, opacity: number, style: Style, local:
   const bbox = () => (box === undefined ? (box = bounds(local)) : box);
   const fill = resolvePaint(st, style.fill, style.fillOpacity, style.color, bbox, m);
   let stroke: SvgStroke | null = null;
-  const width = style.strokeWidth * Math.sqrt(Math.abs(det(m)));
+  const k = Math.sqrt(Math.abs(det(m)));
+  const width = style.strokeWidth * k;
   if (width > 0) {
     const paint = resolvePaint(st, style.stroke, style.strokeOpacity, style.color, bbox, m);
-    if (paint.type !== "none") stroke = { paint, width, join: style.join, cap: style.cap };
+    if (paint.type !== "none") stroke = { paint, width, join: style.join, cap: style.cap, dash: style.dash.map((d) => d * k), dashOffset: style.dashOffset * k };
   }
   return { kind: "path", name, opacity, fill, stroke, fillRule: style.fillRule, contours: local.map((c) => mapContour(c, m)) };
 }

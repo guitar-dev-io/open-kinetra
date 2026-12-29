@@ -1,16 +1,20 @@
 import { useRef, useState } from "react";
 import type { AnimaNode, GradientStop, Paint } from "@kinetra/core";
 import { currentValue, editProp, getUi, run, trackInfo } from "../store";
-import { ColorField, KeyButton } from "../ui/fields";
+import { ColorField, CommitInput, KeyButton, NumField } from "../ui/fields";
 import { IconButton } from "../ui/controls";
 
-const paintOf = (node: AnimaNode, which: "fill" | "stroke"): Paint => (which === "fill" ? node.fill : (node.stroke?.paint ?? { type: "none" }));
+/** The base fill, the base stroke, or an extra paint by its index in `paints`. */
+export type Which = "fill" | "stroke" | number;
 
-function setPaint(node: AnimaNode, which: "fill" | "stroke", p: Paint | string | null, key?: string) {
-  run("node.update", { id: node.id, props: which === "fill" ? { fill: p } : { stroke: p === null ? null : { paint: p } } }, key);
+const paintOf = (node: AnimaNode, which: Which): Paint => (typeof which === "number" ? node.paints[which]?.paint : which === "fill" ? node.fill : node.stroke?.paint) ?? { type: "none" };
+
+function setPaint(node: AnimaNode, which: Which, p: Paint | string | null, key?: string) {
+  if (typeof which === "number") run("paint.update", { id: node.id, index: which, props: { paint: p } }, key);
+  else run("node.update", { id: node.id, props: which === "fill" ? { fill: p } : { stroke: p === null ? null : { paint: p } } }, key);
 }
 
-export function PaintType({ node, which }: { node: AnimaNode; which: "fill" | "stroke" }) {
+export function PaintType({ node, which }: { node: AnimaNode; which: Which }) {
   const paint = paintOf(node, which);
   const setType = (t: string) => {
     const base = paint.type === "solid" ? paint.color : paint.type === "linear" || paint.type === "radial" ? paint.stops[0]!.color : "#8295ff";
@@ -22,8 +26,8 @@ export function PaintType({ node, which }: { node: AnimaNode; which: "fill" | "s
     else setPaint(node, which, { type: "radial", center: { x: 0, y: 0 }, radius: size, stops });
   };
   return (
-    <select className="sel mini" aria-label={`${which} type`} value={paint.type} onChange={(e) => setType(e.target.value)}>
-      <option value="none">None</option>
+    <select className="sel mini" aria-label={typeof which === "number" ? `Paint ${which + 1} type` : `${which} type`} value={paint.type} onChange={(e) => setType(e.target.value)}>
+      {typeof which !== "number" && <option value="none">None</option>}
       <option value="solid">Solid</option>
       <option value="linear">Linear</option>
       <option value="radial">Radial</option>
@@ -31,9 +35,9 @@ export function PaintType({ node, which }: { node: AnimaNode; which: "fill" | "s
   );
 }
 
-export function PaintEditor({ node, which }: { node: AnimaNode; which: "fill" | "stroke" }) {
+export function PaintEditor({ node, which }: { node: AnimaNode; which: Which }) {
   const paint = paintOf(node, which);
-  const prop = which === "fill" ? "fill.color" : "stroke.paint.color";
+  const prop = typeof which === "number" ? `paints.${which}.paint.color` : which === "fill" ? "fill.color" : "stroke.paint.color";
   if (paint.type === "none") return null;
   if (paint.type === "solid") {
     const live = currentValue(node.id, prop);
@@ -46,6 +50,46 @@ export function PaintEditor({ node, which }: { node: AnimaNode; which: "fill" | 
     );
   }
   return <GradientEditor key={node.id + which} paint={paint} onChange={(p, k) => setPaint(node, which, p, k)} />;
+}
+
+/** Width, dashes and line ends of the base stroke or an extra one. */
+export function StrokeOptions({ node, which }: { node: AnimaNode; which: "stroke" | number }) {
+  const s = which === "stroke" ? node.stroke : node.paints[which];
+  if (!s || !("width" in s)) return null;
+  const path = which === "stroke" ? "stroke" : `paints.${which}`;
+  const set = (props: Record<string, unknown>) => (which === "stroke" ? run("node.update", { id: node.id, props: { stroke: props } }) : run("paint.update", { id: node.id, index: which, props }));
+  return (
+    <>
+      <div className="row">
+        <NumField label="W" nodeId={node.id} prop={`${path}.width`} min={0} title="Stroke width" />
+        <select className="sel" aria-label="Line cap" value={s.cap} onChange={(e) => set({ cap: e.target.value })}>
+          <option value="butt">Butt cap</option>
+          <option value="round">Round cap</option>
+          <option value="square">Square cap</option>
+        </select>
+        <select className="sel" aria-label="Line join" value={s.join} onChange={(e) => set({ join: e.target.value })}>
+          <option value="miter">Miter join</option>
+          <option value="round">Round join</option>
+          <option value="bevel">Bevel join</option>
+        </select>
+      </div>
+      <div className="row">
+        <div className="field" title="Lengths of dashes and gaps, for example 12 8. Empty is a solid line">
+          <span className="scrub still">Dash</span>
+          <CommitInput
+            label="Dash pattern"
+            placeholder="Solid"
+            value={s.dash.map((d) => Math.round(d * 100) / 100).join(" ")}
+            onCommit={(raw) => {
+              const dash = raw.split(/[\s,]+/).filter(Boolean).map(Number);
+              if (dash.every((d) => Number.isFinite(d) && d >= 0)) set({ dash });
+            }}
+          />
+        </div>
+        {s.dash.length > 0 ? <NumField label="Shift" nodeId={node.id} prop={`${path}.dashOffset`} title="Dash offset" /> : <i className="grow" />}
+      </div>
+    </>
+  );
 }
 
 type Gradient = Extract<Paint, { type: "linear" | "radial" }>;
