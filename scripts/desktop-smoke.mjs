@@ -38,7 +38,10 @@ async function until(name, fn, ms = 30000) {
       last = e.message;
     }
   }
-  if (session) await screenshot("failed").catch(() => {});
+  if (session) {
+    console.error("--- window text ---\n" + (await page().catch((e) => e.message)));
+    await screenshot("failed").catch(() => {});
+  }
   fail(`${name}: ${JSON.stringify(last)}`);
 }
 
