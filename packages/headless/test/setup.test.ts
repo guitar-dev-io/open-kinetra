@@ -37,6 +37,12 @@ describe("setup kiro", () => {
     expect(read(home).mcpServers["kinetra-headless"].args).toEqual([cli, "mcp"]);
   });
 
+  it("uses the npm package when started by npx", () => {
+    const { steering } = setupKiro({ cli: "/me/.npm/_npx/ab12/node_modules/open-kinetra/dist/anima.js", dir, home });
+    expect(read(dir).mcpServers["kinetra-headless"]).toEqual({ command: "npx", args: ["-y", "open-kinetra", "mcp"] });
+    expect(readFileSync(steering, "utf8")).toContain("`npx -y open-kinetra guide`");
+  });
+
   it("does not overwrite a config it cannot read", () => {
     const f = join(dir, ".kiro/settings/mcp.json");
     writeFileSync(f, "{oops");

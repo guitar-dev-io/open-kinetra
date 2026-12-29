@@ -1,20 +1,41 @@
 {
-  "name": "@kinetra/headless",
+  "name": "open-kinetra",
   "version": "0.2.0",
-  "private": true,
+  "description": "Kinetra CLI and MCP server: 2D vector design and animation for people and AI agents. Exports Lottie, MP4, GIF, WebM, SVG and PNG.",
+  "keywords": [
+    "lottie",
+    "animation",
+    "vector",
+    "svg",
+    "mcp",
+    "ai-agents",
+    "cli"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
   "type": "module",
   "bin": {
+    "open-kinetra": "dist/anima.js",
     "kinetra": "dist/anima.js",
     "raveanima": "dist/anima.js",
     "anima": "dist/anima.js"
   },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "prepack": "node build.mjs && node ../../scripts/copy-license.mjs"
   },
   "dependencies": {
+    "@napi-rs/canvas": "^1.0.11"
+  },
+  "devDependencies": {
     "@kinetra/core": "*",
     "@modelcontextprotocol/sdk": "^1.20.0",
-    "@napi-rs/canvas": "^1.0.11",
     "zod": "^4.1.0"
   },
   "license": "MIT",

@@ -411,11 +411,11 @@ var require_codegen = __commonJS({
         const rhs = this.rhs === void 0 ? "" : ` = ${this.rhs}`;
         return `${varKind} ${this.name}${rhs};` + _n;
       }
-      optimizeNames(names, constants) {
+      optimizeNames(names, constants2) {
         if (!names[this.name.str])
           return;
         if (this.rhs)
-          this.rhs = optimizeExpr(this.rhs, names, constants);
+          this.rhs = optimizeExpr(this.rhs, names, constants2);
         return this;
       }
       get names() {
@@ -432,10 +432,10 @@ var require_codegen = __commonJS({
       render({ _n }) {
         return `${this.lhs} = ${this.rhs};` + _n;
       }
-      optimizeNames(names, constants) {
+      optimizeNames(names, constants2) {
         if (this.lhs instanceof code_1.Name && !names[this.lhs.str] && !this.sideEffects)
           return;
-        this.rhs = optimizeExpr(this.rhs, names, constants);
+        this.rhs = optimizeExpr(this.rhs, names, constants2);
         return this;
       }
       get names() {
@@ -496,8 +496,8 @@ var require_codegen = __commonJS({
       optimizeNodes() {
         return `${this.code}` ? this : void 0;
       }
-      optimizeNames(names, constants) {
-        this.code = optimizeExpr(this.code, names, constants);
+      optimizeNames(names, constants2) {
+        this.code = optimizeExpr(this.code, names, constants2);
         return this;
       }
       get names() {
@@ -526,12 +526,12 @@ var require_codegen = __commonJS({
         }
         return nodes.length > 0 ? this : void 0;
       }
-      optimizeNames(names, constants) {
+      optimizeNames(names, constants2) {
         const { nodes } = this;
         let i = nodes.length;
         while (i--) {
           const n = nodes[i];
-          if (n.optimizeNames(names, constants))
+          if (n.optimizeNames(names, constants2))
             continue;
           subtractNames(names, n.names);
           nodes.splice(i, 1);
@@ -584,12 +584,12 @@ var require_codegen = __commonJS({
           return void 0;
         return this;
       }
-      optimizeNames(names, constants) {
+      optimizeNames(names, constants2) {
         var _a3;
-        this.else = (_a3 = this.else) === null || _a3 === void 0 ? void 0 : _a3.optimizeNames(names, constants);
-        if (!(super.optimizeNames(names, constants) || this.else))
+        this.else = (_a3 = this.else) === null || _a3 === void 0 ? void 0 : _a3.optimizeNames(names, constants2);
+        if (!(super.optimizeNames(names, constants2) || this.else))
           return;
-        this.condition = optimizeExpr(this.condition, names, constants);
+        this.condition = optimizeExpr(this.condition, names, constants2);
         return this;
       }
       get names() {
@@ -612,10 +612,10 @@ var require_codegen = __commonJS({
       render(opts) {
         return `for(${this.iteration})` + super.render(opts);
       }
-      optimizeNames(names, constants) {
-        if (!super.optimizeNames(names, constants))
+      optimizeNames(names, constants2) {
+        if (!super.optimizeNames(names, constants2))
           return;
-        this.iteration = optimizeExpr(this.iteration, names, constants);
+        this.iteration = optimizeExpr(this.iteration, names, constants2);
         return this;
       }
       get names() {
@@ -651,10 +651,10 @@ var require_codegen = __commonJS({
       render(opts) {
         return `for(${this.varKind} ${this.name} ${this.loop} ${this.iterable})` + super.render(opts);
       }
-      optimizeNames(names, constants) {
-        if (!super.optimizeNames(names, constants))
+      optimizeNames(names, constants2) {
+        if (!super.optimizeNames(names, constants2))
           return;
-        this.iterable = optimizeExpr(this.iterable, names, constants);
+        this.iterable = optimizeExpr(this.iterable, names, constants2);
         return this;
       }
       get names() {
@@ -696,11 +696,11 @@ var require_codegen = __commonJS({
         (_b = this.finally) === null || _b === void 0 ? void 0 : _b.optimizeNodes();
         return this;
       }
-      optimizeNames(names, constants) {
+      optimizeNames(names, constants2) {
         var _a3, _b;
-        super.optimizeNames(names, constants);
-        (_a3 = this.catch) === null || _a3 === void 0 ? void 0 : _a3.optimizeNames(names, constants);
-        (_b = this.finally) === null || _b === void 0 ? void 0 : _b.optimizeNames(names, constants);
+        super.optimizeNames(names, constants2);
+        (_a3 = this.catch) === null || _a3 === void 0 ? void 0 : _a3.optimizeNames(names, constants2);
+        (_b = this.finally) === null || _b === void 0 ? void 0 : _b.optimizeNames(names, constants2);
         return this;
       }
       get names() {
@@ -1001,7 +1001,7 @@ var require_codegen = __commonJS({
     function addExprNames(names, from) {
       return from instanceof code_1._CodeOrName ? addNames(names, from.names) : names;
     }
-    function optimizeExpr(expr, names, constants) {
+    function optimizeExpr(expr, names, constants2) {
       if (expr instanceof code_1.Name)
         return replaceName(expr);
       if (!canOptimize(expr))
@@ -1016,14 +1016,14 @@ var require_codegen = __commonJS({
         return items;
       }, []));
       function replaceName(n) {
-        const c = constants[n.str];
+        const c = constants2[n.str];
         if (c === void 0 || names[n.str] !== 1)
           return n;
         delete names[n.str];
         return c;
       }
       function canOptimize(e) {
-        return e instanceof code_1._Code && e._items.some((c) => c instanceof code_1.Name && names[c.str] === 1 && constants[c.str] !== void 0);
+        return e instanceof code_1._Code && e._items.some((c) => c instanceof code_1.Name && names[c.str] === 1 && constants2[c.str] !== void 0);
       }
     }
     function subtractNames(names, from) {
@@ -11273,8 +11273,8 @@ function emoji() {
 }
 var ipv4 = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/;
 var ipv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$/;
-var mac = (delimiter) => {
-  const escapedDelim = escapeRegex(delimiter ?? ":");
+var mac = (delimiter2) => {
+  const escapedDelim = escapeRegex(delimiter2 ?? ":");
   return new RegExp(`^(?:[0-9A-F]{2}${escapedDelim}){5}[0-9A-F]{2}$|^(?:[0-9a-f]{2}${escapedDelim}){5}[0-9a-f]{2}$`);
 };
 var cidrv4 = /^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/([0-9]|[1-2][0-9]|3[0-2])$/;
@@ -32087,22 +32087,58 @@ import { basename, dirname, extname, resolve } from "node:path";
 
 // src/render.ts
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { homedir as homedir2 } from "node:os";
-import { join as join2 } from "node:path";
+import { existsSync, readdirSync, statSync as statSync2 } from "node:fs";
+import { homedir as homedir3 } from "node:os";
+import { join as join3 } from "node:path";
 import { createCanvas, GlobalFonts, loadImage } from "@napi-rs/canvas";
+
+// src/ffmpeg.ts
+import { accessSync, constants, statSync } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import { delimiter, join as join2 } from "node:path";
+function runnable(path) {
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+function findFfmpeg({ env, platform, home, runnable: ok } = { env: process.env, platform: process.platform, home: homedir2(), runnable }) {
+  if (env.KINETRA_FFMPEG) {
+    if (ok(env.KINETRA_FFMPEG)) return env.KINETRA_FFMPEG;
+    throw new Error(`KINETRA_FFMPEG: ${env.KINETRA_FFMPEG} is not a program that can run. Point it at the ffmpeg binary or unset it`);
+  }
+  const win = platform === "win32";
+  const known = win ? [
+    env.LOCALAPPDATA && join2(env.LOCALAPPDATA, "Microsoft", "WinGet", "Links"),
+    join2(home, "scoop", "shims"),
+    env.ProgramData && join2(env.ProgramData, "chocolatey", "bin"),
+    env.ProgramFiles && join2(env.ProgramFiles, "ffmpeg", "bin"),
+    "C:\\ffmpeg\\bin"
+  ] : ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin", "/snap/bin", "/home/linuxbrew/.linuxbrew/bin", join2(home, ".local", "bin")];
+  const dirs = [...(env.PATH ?? env.Path ?? "").split(delimiter), ...known].filter((d) => !!d);
+  for (const d of dirs) {
+    const p = join2(d, win ? "ffmpeg.exe" : "ffmpeg");
+    if (ok(p)) return p;
+  }
+  const how = win ? "winget install Gyan.FFmpeg" : platform === "darwin" ? "brew install ffmpeg" : "sudo apt install ffmpeg";
+  throw new Error(`ffmpeg was not found, video and GIF export need it. Install it (${how}) or set KINETRA_FFMPEG to its full path`);
+}
+
+// src/render.ts
 function loadFontTree(dir, depth = 0) {
   if (!existsSync(dir) || depth > 4) return;
   GlobalFonts.loadFontsFromDir(dir);
   for (const name of readdirSync(dir)) {
-    const p = join2(dir, name);
+    const p = join3(dir, name);
     try {
-      if (statSync(p).isDirectory()) loadFontTree(p, depth + 1);
+      if (statSync2(p).isDirectory()) loadFontTree(p, depth + 1);
     } catch {
     }
   }
 }
-for (const dir of [join2(homedir2(), ".fonts"), join2(homedir2(), ".local", "share", "fonts")]) loadFontTree(dir);
+for (const dir of [join3(homedir3(), ".fonts"), join3(homedir3(), ".local", "share", "fonts")]) loadFontTree(dir);
 var measureCtx = createCanvas(4, 4).getContext("2d");
 setTextMeasurer((text2, font, letterSpacing) => {
   measureCtx.font = font;
@@ -32185,6 +32221,7 @@ async function renderVideo(doc, out, opts = {}) {
   const h = Math.max(2, Math.round(doc.height * scale / 2) * 2);
   const dur = (opts.duration ?? (animDuration(doc, opts.animation) || 1)) * (opts.loops ?? 1);
   const frames = Math.max(1, Math.round(dur * fps));
+  const ffmpeg = findFfmpeg();
   await prepare(doc);
   const bt709 = ["-vf", "scale=out_color_matrix=bt709:out_range=tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"];
   const enc = {
@@ -32194,13 +32231,13 @@ async function renderVideo(doc, out, opts = {}) {
     gif: ["-vf", "split[a][b];[a]palettegen=reserve_transparent=0[p];[b][p]paletteuse=dither=sierra2_4a"]
   };
   if (!enc[ext]) throw new Error(`Unsupported video format ".${ext}" (use .mp4, .webm, .mov or .gif)`);
-  const ff = spawn("ffmpeg", ["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${w}x${h}`, "-r", String(fps), "-i", "-", ...enc[ext], out], {
+  const ff = spawn(ffmpeg, ["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${w}x${h}`, "-r", String(fps), "-i", "-", ...enc[ext], out], {
     stdio: ["pipe", "ignore", "pipe"]
   });
   let stderr = "";
   ff.stderr.on("data", (d) => stderr += d);
   const done = new Promise((resolve4, reject) => {
-    ff.on("error", (e) => reject(new Error(`ffmpeg not available: ${e.message}`)));
+    ff.on("error", (e) => reject(new Error(`${ffmpeg} did not start: ${e.message}`)));
     ff.on("close", (code) => code === 0 ? resolve4() : reject(new Error(`ffmpeg failed (${code}): ${stderr.trim()}`)));
   });
   const canvas = createCanvas(w, h);
@@ -32269,7 +32306,7 @@ async function exportTo(doc, path, opts = {}) {
 
 // src/mcp.ts
 import { readFileSync as readFileSync3 } from "node:fs";
-import { homedir as homedir3 } from "node:os";
+import { homedir as homedir4 } from "node:os";
 import { basename as basename2, resolve as resolve2, sep } from "node:path";
 import { loadImage as loadImage2 } from "@napi-rs/canvas";
 
@@ -41950,7 +41987,7 @@ var StdioServerTransport = class {
 var text = (v) => ({
   content: [{ type: "text", text: typeof v === "string" ? v : JSON.stringify(v, null, 1) }]
 });
-function buildServer({ backend, roots = [homedir3()] }) {
+function buildServer({ backend, roots = [homedir4()] }) {
   const server = new McpServer({ name: "anima", version: ANIMA_VERSION });
   const registry2 = createEditor();
   const safePath = (p) => {
@@ -42101,9 +42138,10 @@ async function runStdio(opts) {
 
 // src/setup.ts
 import { existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync4, writeFileSync as writeFileSync2 } from "node:fs";
-import { homedir as homedir4 } from "node:os";
-import { dirname as dirname2, join as join3, resolve as resolve3, sep as sep2 } from "node:path";
-var steering = (cli) => `---
+import { homedir as homedir5 } from "node:os";
+import { dirname as dirname2, join as join4, resolve as resolve3, sep as sep2 } from "node:path";
+var NPM_NAME = "open-kinetra";
+var steering = (cmd) => `---
 inclusion: auto
 name: kinetra
 description: Create or edit vector graphics and animations with Kinetra. Use for .anima files, Lottie, animated logos, icons and motion.
@@ -42114,16 +42152,16 @@ description: Create or edit vector graphics and animations with Kinetra. Use for
 Kinetra is a 2D vector design and animation editor driven by typed commands.
 
 - With the Kinetra MCP server: call \`anima_guide\` first, then \`doc_inspect\`. Group edits with \`command_batch\` so they are one undo step.
-- Without MCP, use the CLI: \`node "${cli}" guide\` prints the primer, \`commands --json\` lists every command, \`run\` and \`batch\` edit a file.
+- Without MCP, use the CLI: \`${cmd} guide\` prints the primer, \`commands --json\` lists every command, \`run\` and \`batch\` edit a file.
 - Check the motion with \`render_contact_sheet\` (CLI: \`sheet\`) before you call it done.
 - Do not edit \`.anima\` files by hand. Commands validate their input and name the field to fix.
 `;
-function setupKiro({ cli, live = false, global = false, dir = process.cwd(), home = homedir4() }) {
+function setupKiro({ cli, live = false, global = false, dir = process.cwd(), home = homedir5() }) {
   const project = resolve3(dir);
   if (!global && !existsSync2(project)) throw new Error(`--dir: ${project} does not exist`);
-  const base = join3(global ? home : project, ".kiro");
-  const config2 = join3(base, "settings", "mcp.json");
-  const rules = join3(base, "steering", "kinetra.md");
+  const base = join4(global ? home : project, ".kiro");
+  const config2 = join4(base, "settings", "mcp.json");
+  const rules = join4(base, "steering", "kinetra.md");
   let json2 = {};
   if (existsSync2(config2)) {
     try {
@@ -42137,14 +42175,15 @@ function setupKiro({ cli, live = false, global = false, dir = process.cwd(), hom
   const servers = json2.mcpServers ?? {};
   const server = live ? "kinetra" : "kinetra-headless";
   const outside = !global && project !== resolve3(home) && !project.startsWith(resolve3(home) + sep2);
-  const args = [cli, "mcp", ...live ? ["--live"] : [], ...outside ? ["--root", project] : []];
-  json2.mcpServers = { ...servers, [server]: { ...servers[server], command: "node", args } };
+  const npx = /[\\/]_npx[\\/]/.test(cli);
+  const args = [...npx ? ["-y", NPM_NAME] : [cli], "mcp", ...live ? ["--live"] : [], ...outside ? ["--root", project] : []];
+  json2.mcpServers = { ...servers, [server]: { ...servers[server], command: npx ? "npx" : "node", args } };
   mkdirSync2(dirname2(config2), { recursive: true });
   writeFileSync2(config2, JSON.stringify(json2, null, 2) + "\n");
   const kept = existsSync2(rules);
   if (!kept) {
     mkdirSync2(dirname2(rules), { recursive: true });
-    writeFileSync2(rules, steering(cli));
+    writeFileSync2(rules, steering(npx ? `npx -y ${NPM_NAME}` : `node "${cli}"`));
   }
   return { server, config: config2, steering: rules, ...kept ? { note: "The steering file already existed and was left unchanged" } : {} };
 }

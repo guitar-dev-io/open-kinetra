@@ -1,5 +1,5 @@
 {
-  "name": "open-kinetra",
+  "name": "kinetra-monorepo",
   "private": true,
   "version": "0.2.0",
   "description": "Open-source, AI-powered vector animation and Lottie design studio.",
@@ -15,7 +15,7 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "build": "npm run test && npm run typecheck && npm run build -w @kinetra/player && npm run build -w @kinetra/headless && npm run build -w @kinetra/desktop",
+    "build": "npm run test && npm run typecheck && npm run build -w @kinetra/player && npm run build -w open-kinetra && npm run build -w @kinetra/desktop",
     "anima": "node packages/headless/dist/anima.js",
     "kinetra": "node packages/headless/dist/anima.js",
     "desktop": "npm run tauri -w @kinetra/desktop -- dev",

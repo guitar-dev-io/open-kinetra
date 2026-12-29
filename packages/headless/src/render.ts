@@ -3,6 +3,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createCanvas, GlobalFonts, loadImage, type SKRSContext2D } from "@napi-rs/canvas";
+import { findFfmpeg } from "./ffmpeg.js";
 import { evaluate, getAnimation, loadImages, renderDocument, setTextMeasurer, videoFps, type AnimaDocument, type Ctx2D } from "@kinetra/core";
 
 // Skia only sees system font dirs; add the user's own fonts (e.g. ~/.fonts/sf-pro) so text renders as designed.
@@ -143,6 +144,7 @@ export async function renderVideo(doc: AnimaDocument, out: string, opts: VideoOp
   const h = Math.max(2, Math.round((doc.height * scale) / 2) * 2);
   const dur = (opts.duration ?? (animDuration(doc, opts.animation) || 1)) * (opts.loops ?? 1);
   const frames = Math.max(1, Math.round(dur * fps));
+  const ffmpeg = findFfmpeg();
   await prepare(doc);
   // Convert with the BT.709 matrix and tag the stream, otherwise players guess and brand colours shift.
   // Keep in step with encoder_args in apps/desktop/src-tauri/src/main.rs.
@@ -154,13 +156,13 @@ export async function renderVideo(doc: AnimaDocument, out: string, opts: VideoOp
     gif: ["-vf", "split[a][b];[a]palettegen=reserve_transparent=0[p];[b][p]paletteuse=dither=sierra2_4a"],
   };
   if (!enc[ext]) throw new Error(`Unsupported video format ".${ext}" (use .mp4, .webm, .mov or .gif)`);
-  const ff = spawn("ffmpeg", ["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${w}x${h}`, "-r", String(fps), "-i", "-", ...enc[ext]!, out], {
+  const ff = spawn(ffmpeg, ["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${w}x${h}`, "-r", String(fps), "-i", "-", ...enc[ext]!, out], {
     stdio: ["pipe", "ignore", "pipe"],
   });
   let stderr = "";
   ff.stderr.on("data", (d) => (stderr += d));
   const done = new Promise<void>((resolve, reject) => {
-    ff.on("error", (e) => reject(new Error(`ffmpeg not available: ${e.message}`)));
+    ff.on("error", (e) => reject(new Error(`${ffmpeg} did not start: ${e.message}`)));
     ff.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg failed (${code}): ${stderr.trim()}`))));
   });
   const canvas = createCanvas(w, h);

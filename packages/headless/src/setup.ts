@@ -2,8 +2,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 
+export const NPM_NAME = "open-kinetra";
+
 /** Loaded by Kiro when a request matches the description. The full primer stays in `kinetra guide`, so it cannot go stale here. */
-const steering = (cli: string) => `---
+const steering = (cmd: string) => `---
 inclusion: auto
 name: kinetra
 description: Create or edit vector graphics and animations with Kinetra. Use for .anima files, Lottie, animated logos, icons and motion.
@@ -14,7 +16,7 @@ description: Create or edit vector graphics and animations with Kinetra. Use for
 Kinetra is a 2D vector design and animation editor driven by typed commands.
 
 - With the Kinetra MCP server: call \`anima_guide\` first, then \`doc_inspect\`. Group edits with \`command_batch\` so they are one undo step.
-- Without MCP, use the CLI: \`node "${cli}" guide\` prints the primer, \`commands --json\` lists every command, \`run\` and \`batch\` edit a file.
+- Without MCP, use the CLI: \`${cmd} guide\` prints the primer, \`commands --json\` lists every command, \`run\` and \`batch\` edit a file.
 - Check the motion with \`render_contact_sheet\` (CLI: \`sheet\`) before you call it done.
 - Do not edit \`.anima\` files by hand. Commands validate their input and name the field to fix.
 `;
@@ -51,15 +53,17 @@ export function setupKiro({ cli, live = false, global = false, dir = process.cwd
   const server = live ? "kinetra" : "kinetra-headless";
   // The server only opens files under the home folder unless told otherwise.
   const outside = !global && project !== resolve(home) && !project.startsWith(resolve(home) + sep);
-  const args = [cli, "mcp", ...(live ? ["--live"] : []), ...(outside ? ["--root", project] : [])];
-  json.mcpServers = { ...servers, [server]: { ...servers[server], command: "node", args } };
+  // npx runs from a cache folder that comes and goes, so point at the package instead of the file.
+  const npx = /[\\/]_npx[\\/]/.test(cli);
+  const args = [...(npx ? ["-y", NPM_NAME] : [cli]), "mcp", ...(live ? ["--live"] : []), ...(outside ? ["--root", project] : [])];
+  json.mcpServers = { ...servers, [server]: { ...servers[server], command: npx ? "npx" : "node", args } };
   mkdirSync(dirname(config), { recursive: true });
   writeFileSync(config, JSON.stringify(json, null, 2) + "\n");
 
   const kept = existsSync(rules);
   if (!kept) {
     mkdirSync(dirname(rules), { recursive: true });
-    writeFileSync(rules, steering(cli));
+    writeFileSync(rules, steering(npx ? `npx -y ${NPM_NAME}` : `node "${cli}"`));
   }
   return { server, config, steering: rules, ...(kept ? { note: "The steering file already existed and was left unchanged" } : {}) };
 }

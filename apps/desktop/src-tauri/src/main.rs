@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -62,6 +63,64 @@ fn write_binary_file(request: Request) -> Result<(), String> {
     }
 }
 
+// ---------- ffmpeg ----------
+
+fn is_program(path: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+/// KINETRA_FFMPEG, then PATH, then the folders package managers use: apps opened from Finder or a dock get a PATH
+/// without Homebrew. Keep in step with packages/headless/src/ffmpeg.ts.
+fn find_ffmpeg() -> Result<PathBuf, String> {
+    if let Some(p) = std::env::var_os("KINETRA_FFMPEG").filter(|p| !p.is_empty()).map(PathBuf::from) {
+        return if is_program(&p) {
+            Ok(p)
+        } else {
+            Err(format!("KINETRA_FFMPEG: {} is not a program that can run. Point it at the ffmpeg binary or unset it", p.display()))
+        };
+    }
+    let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    let mut dirs_: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let home = dirs::home_dir().unwrap_or_default();
+    if cfg!(windows) {
+        let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
+        dirs_.extend(var("LOCALAPPDATA").map(|d| d.join("Microsoft").join("WinGet").join("Links")));
+        dirs_.push(home.join("scoop").join("shims"));
+        dirs_.extend(var("ProgramData").map(|d| d.join("chocolatey").join("bin")));
+        dirs_.extend(var("ProgramFiles").map(|d| d.join("ffmpeg").join("bin")));
+        dirs_.push(PathBuf::from("C:\\ffmpeg\\bin"));
+    } else {
+        for d in ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin", "/snap/bin", "/home/linuxbrew/.linuxbrew/bin"] {
+            dirs_.push(PathBuf::from(d));
+        }
+        dirs_.push(home.join(".local").join("bin"));
+    }
+    dirs_.into_iter().map(|d| d.join(name)).find(|p| is_program(p)).ok_or_else(|| {
+        let how = if cfg!(windows) {
+            "winget install Gyan.FFmpeg"
+        } else if cfg!(target_os = "macos") {
+            "brew install ffmpeg"
+        } else {
+            "sudo apt install ffmpeg"
+        };
+        format!("ffmpeg was not found, video and GIF export need it. Install it ({how}) or set KINETRA_FFMPEG to its full path")
+    })
+}
+
+/// Where ffmpeg is, so the export dialog can say what is missing before rendering starts.
+#[tauri::command]
+fn ffmpeg_path() -> Result<String, String> {
+    find_ffmpeg().map(|p| p.display().to_string())
+}
+
 // ---------- video export (raw RGBA frames piped into ffmpeg) ----------
 
 /// Convert with the BT.709 matrix and tag the stream, otherwise players guess and brand colours shift.
@@ -91,13 +150,20 @@ fn video_start(video: State<Video>, path: String, width: u32, height: u32, fps: 
     }
     args.extend(encoder_args(&format)?);
     args.push(&path);
-    let mut child = Command::new("ffmpeg")
+    let ffmpeg = find_ffmpeg()?;
+    let mut command = Command::new(&ffmpeg);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let mut child = command
         .args(&args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("ffmpeg is required for video export ({e}). Install it with your package manager."))?;
+        .map_err(|e| format!("{} did not start: {e}", ffmpeg.display()))?;
     let stdin = child.stdin.take().ok_or("ffmpeg stdin unavailable")?;
     *video.proc.lock().unwrap() = Some((child, stdin));
     Ok(())
@@ -258,6 +324,7 @@ fn main() {
             read_text_file,
             write_text_file,
             write_binary_file,
+            ffmpeg_path,
             video_start,
             video_frame,
             video_finish,
