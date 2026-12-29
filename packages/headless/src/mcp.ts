@@ -8,7 +8,7 @@ import { z } from "zod";
 import { ANIMA_VERSION, createEditor } from "@kinetra/core";
 import type { Backend } from "./backend.js";
 import { GUIDE } from "./guide.js";
-import { exportTo, readDocument } from "./io.js";
+import { exportTo, openAny } from "./io.js";
 import { renderContactSheet, renderPng } from "./render.js";
 
 export interface McpOptions {
@@ -96,10 +96,12 @@ export function buildServer({ backend, roots = [homedir()] }: McpOptions): McpSe
 
   server.registerTool(
     "doc_open",
-    { title: "Open file", description: "Open an .anima file (absolute path) as the current document.", inputSchema: { path: z.string() } },
+    { title: "Open file", description: "Open an .anima file, or a Lottie .json converted to editable layers, as the current document (absolute path).", inputSchema: { path: z.string() } },
     guard(async ({ path }) => {
-      await backend.load(readDocument(safePath(path)));
-      return text(await backend.execute("doc.inspect"));
+      const warnings: string[] = [];
+      await backend.load(openAny(safePath(path), warnings));
+      const r = (await backend.execute("doc.inspect")) as object;
+      return text(warnings.length ? { ...r, warnings } : r);
     }),
   );
 
@@ -107,7 +109,7 @@ export function buildServer({ backend, roots = [homedir()] }: McpOptions): McpSe
     "doc_import",
     {
       title: "Import file",
-      description: "Import an .svg (becomes editable paths/groups) or a raster image (.png/.jpg/.webp, embedded as an image node) into the current document. Optional width (px) to fit, and x,y centre for images / top-left for SVG.",
+      description: "Import an .svg (becomes editable paths/groups), a Lottie .json (editable layers with keyframes) or a raster image (.png/.jpg/.webp, embedded as an image node) into the current document. Optional width (px) to fit, and x,y centre for images and Lottie / top-left for SVG.",
       inputSchema: { path: z.string(), width: z.number().positive().optional(), x: z.number().optional(), y: z.number().optional() },
     },
     guard(async ({ path, width, x, y }) => {
@@ -116,8 +118,9 @@ export function buildServer({ backend, roots = [homedir()] }: McpOptions): McpSe
         const svg = readFileSync(abs, "utf8");
         return text(await backend.execute("import.svg", { svg, width, x, y, name: basename(abs).replace(/\.svg$/i, "") }));
       }
+      if (abs.toLowerCase().endsWith(".json")) return text(await backend.execute("import.lottie", { lottie: readFileSync(abs, "utf8"), width, x, y, name: basename(abs).replace(/\.json$/i, "") }));
       const mime = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" }[abs.split(".").pop()!.toLowerCase()];
-      if (!mime) throw new Error("Use .svg, .png, .jpg, .webp or .gif");
+      if (!mime) throw new Error("Use .svg, .json (Lottie), .png, .jpg, .webp or .gif");
       const data = readFileSync(abs);
       const img = await loadImage(data);
       const doc = await backend.document();

@@ -5,6 +5,7 @@ import { defineCommand, type CommandDef } from "./editor.js";
 import { invert, nodeBounds, shapeContour, splitCubic, worldMatrix, type Bounds } from "./geometry.js";
 import { getProp } from "./props.js";
 import { PathPointSchema } from "./schema.js";
+import { insertLottie, parseLottie } from "./lottie-import.js";
 import { parseSvg, type SvgNode } from "./svg-import.js";
 import type { AnimaDocument, AnimaNode, Ease, PathPoint, Track } from "./types.js";
 
@@ -394,6 +395,35 @@ export const editCommands: CommandDef[] = [
       svgToNodes(doc, res.nodes, g.id, (x, y) => ({ x: ox + (x - vx) * scale, y: oy + (y - vy) * scale }), scale);
       editor.state.selection = [g.id];
       return { id: g.id, nodes: Object.keys(doc.nodes).length, warnings: res.warnings };
+    },
+  }),
+  defineCommand({
+    id: "import.lottie",
+    title: "Import Lottie",
+    description:
+      "Import Lottie JSON as editable layers with keyframes. In an empty document it sets size, frame rate, background and duration; otherwise it becomes one group (centred on x,y, optional width in px) and its keyframes join the active animation. warnings list what Lottie features were approximated.",
+    params: z.object({
+      lottie: z.union([z.string().min(2), z.record(z.string(), z.unknown())]),
+      x: z.number().finite().optional(),
+      y: z.number().finite().optional(),
+      width: z.number().positive().optional(),
+      parent: Id.nullable().optional(),
+      name: z.string().min(1).optional(),
+    }),
+    mutates: true,
+    run: ({ doc, editor }, { lottie, ...opts }) => {
+      let json: unknown = lottie;
+      if (typeof lottie === "string") {
+        try {
+          json = JSON.parse(lottie);
+        } catch (e) {
+          throw new Error(`lottie: not valid JSON (${(e as Error).message})`);
+        }
+      }
+      const parsed = parseLottie(json as Record<string, unknown>);
+      const r = insertLottie(doc, parsed, opts);
+      editor.state.selection = r.ids.length === 1 ? r.ids : [];
+      return { ...r, duration: parsed.duration, nodes: Object.keys(doc.nodes).length, warnings: parsed.warnings };
     },
   }),
 ];

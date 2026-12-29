@@ -123,7 +123,7 @@ function scopeFor(inst: InstanceNode, scope: Scope): Scope {
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
 /** Per-frame values as linear keys, without the keys a straight line already implies. */
-function bake(values: unknown[], fps: number): Keyframe[] {
+export function bakeKeys(values: unknown[], fps: number): Keyframe[] {
   const keep = values.map((v, i) => {
     if (i === 0 || i === values.length - 1) return true;
     const a = values[i - 1], b = values[i + 1];
@@ -174,7 +174,7 @@ export function flattenInstances(doc: AnimaDocument, anims: Animation[], pose: (
         if (values.every((v) => same(v, values[0]))) {
           // Not moving here, but the held pose can differ from the rest pose.
           if (!same(values[0], getProp(out.nodes[nodeId], prop))) setProp(out.nodes[nodeId], prop, clone(values[0]));
-        } else added.push({ nodeId, prop, keys: bake(values, doc.fps) });
+        } else added.push({ nodeId, prop, keys: bakeKeys(values, doc.fps) });
       }
     }
     anim.tracks.push(...added);

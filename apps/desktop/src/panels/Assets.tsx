@@ -108,7 +108,7 @@ export function Assets() {
         )}
         {!all.images.length && <p className="hint">Images you import are embedded in the file and listed here.</p>}
         <button type="button" className="btn wide" onClick={pickAndImport}>
-          <Icon name="photo" size={15} /> Import SVG or image
+          <Icon name="photo" size={15} /> Import SVG, Lottie or image
         </button>
         <h3>
           Colors in use <small>{cols.length}</small>

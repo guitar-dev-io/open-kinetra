@@ -4,7 +4,7 @@ import { ANIMA_VERSION, ATTRIBUTION, PRODUCT_NAME, createDocument, createEditor 
 import { z } from "zod";
 import { BridgeBackend, DEFAULT_BRIDGE_PORT, DEFAULT_TOKEN_FILE, LocalBackend } from "./backend.js";
 import { GUIDE } from "./guide.js";
-import { exportTo, readDocument, writeDocument } from "./io.js";
+import { exportTo, openAny, readDocument, writeDocument } from "./io.js";
 import { runStdio } from "./mcp.js";
 import { renderContactSheet } from "./render.js";
 
@@ -17,6 +17,7 @@ Usage ("anima" is an alias of "kinetra"):
   kinetra batch <file.anima> <steps.json | ->           run [{command, params}] as one step and save
   kinetra export <file.anima> <out> [--time s] [--scale n] [--fps n] [--loops n]
                                                           out: .json (Lottie) .html (interactive) .svg .png .mp4 .webm .mov .gif .anima
+  kinetra export <lottie.json> <out>                      Lottie files work as input for export, inspect and sheet
   kinetra sheet <file.anima> <out.png> [--frames 8] [--keys]
                                                           contact sheet (--keys: sample around keyframes)
   kinetra commands [--filter text] [--json]
@@ -69,6 +70,12 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       root: { type: "string", multiple: true },
     },
   });
+  const open = (file: string) => {
+    const warnings: string[] = [];
+    const doc = openAny(file, warnings);
+    for (const w of warnings) process.stderr.write(`Lottie import: ${w}\n`);
+    return doc;
+  };
   const num = (v: string | undefined) => (v === undefined ? undefined : Number(v));
   const [cmd, ...rest] = pos;
 
@@ -83,7 +90,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       return print({ created: file });
     }
     case "inspect": {
-      const ed = createEditor(readDocument(rest[0] ?? fail("inspect: missing file")));
+      const ed = createEditor(open(rest[0] ?? fail("inspect: missing file")));
       return print(ed.execute("doc.inspect"));
     }
     case "run": {
@@ -108,12 +115,12 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     case "export": {
       const [file, out] = rest;
       if (!file || !out) fail("export: usage kinetra export <file.anima> <out>");
-      return print(await exportTo(readDocument(file), out, { time: num(o.time), scale: num(o.scale), fps: num(o.fps), loops: num(o.loops) }));
+      return print(await exportTo(open(file), out, { time: num(o.time), scale: num(o.scale), fps: num(o.fps), loops: num(o.loops) }));
     }
     case "sheet": {
       const [file, out] = rest;
       if (!file || !out) fail("sheet: usage kinetra sheet <file.anima> <out.png>");
-      writeFileSync(out, await renderContactSheet(readDocument(file), { frames: num(o.frames), mode: o.keys ? "keys" : "even" }));
+      writeFileSync(out, await renderContactSheet(open(file), { frames: num(o.frames), mode: o.keys ? "keys" : "even" }));
       return print({ path: out });
     }
     case "commands": {

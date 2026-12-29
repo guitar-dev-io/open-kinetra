@@ -123,17 +123,25 @@ function gradient(p: Extract<Paint, { type: "linear" | "radial" }>): Json {
   return { ...geo, g: { p: stops.length, k: { a: 0, k } } };
 }
 
+/** Players ignore the alpha of a Lottie colour, so it goes into the opacity of the fill or stroke. */
+function alphaProp(ctx: Ctx, track: Track | undefined, value: string): Json {
+  const alpha = (c: unknown) => parseColor(String(c)).a;
+  const keys = track?.keys.map((k) => ({ ...k, value: alpha(k.value) }));
+  const still = !keys || keys.every((k) => k.value === keys[0]!.value);
+  return prop(ctx, [{ track: still ? undefined : { ...track!, keys: keys! }, value: keys?.[0]?.value ?? alpha(value) }], (v) => v[0]! * 100);
+}
+
 function paintItems(ctx: Ctx, node: AnimaNode): Json[] {
   const items: Json[] = [];
   const s = node.stroke;
   if (s && s.width > 0 && s.paint.type !== "none") {
     const base = { o: { a: 0, k: 100 }, w: prop(ctx, [{ track: trackFor(ctx, node.id, "stroke.width"), value: s.width }], (v) => v[0]!), lc: LINE_CAP[s.cap], lj: LINE_JOIN[s.join], ml: 4 };
-    if (s.paint.type === "solid") items.push({ ty: "st", nm: "Stroke", ...base, c: colorProp(ctx, trackFor(ctx, node.id, "stroke.paint.color"), s.paint.color) });
+    if (s.paint.type === "solid") items.push({ ty: "st", nm: "Stroke", ...base, o: alphaProp(ctx, trackFor(ctx, node.id, "stroke.paint.color"), s.paint.color), c: colorProp(ctx, trackFor(ctx, node.id, "stroke.paint.color"), s.paint.color) });
     else items.push({ ty: "gs", nm: "Stroke", ...base, ...gradient(s.paint as Extract<Paint, { type: "linear" | "radial" }>) });
   }
   const isClosed = node.type !== "path" || node.closed || node.subpaths.some((c) => c.closed);
   const r = node.type === "path" && node.fillRule === "evenodd" ? 2 : 1;
-  if (isClosed && node.fill.type === "solid") items.push({ ty: "fl", nm: "Fill", o: { a: 0, k: 100 }, r, c: colorProp(ctx, trackFor(ctx, node.id, "fill.color"), node.fill.color) });
+  if (isClosed && node.fill.type === "solid") items.push({ ty: "fl", nm: "Fill", o: alphaProp(ctx, trackFor(ctx, node.id, "fill.color"), node.fill.color), r, c: colorProp(ctx, trackFor(ctx, node.id, "fill.color"), node.fill.color) });
   else if (isClosed && (node.fill.type === "linear" || node.fill.type === "radial")) items.push({ ty: "gf", nm: "Fill", o: { a: 0, k: 100 }, r, ...gradient(node.fill) });
   return items;
 }
@@ -212,6 +220,13 @@ function geometryItem(ctx: Ctx, node: AnimaNode): Json | null {
   }
 }
 
+/** Lottie items cannot be switched on and off, so keyed visibility becomes opacity. */
+function opacityProp(ctx: Ctx, node: AnimaNode): Json {
+  const vis = trackFor(ctx, node.id, "visible");
+  const shown = vis && { ...vis, keys: vis.keys.map((k) => ({ ...k, value: k.value ? 1 : 0, ease: "hold" as const })) };
+  return prop(ctx, [{ track: trackFor(ctx, node.id, "opacity"), value: node.opacity }, { track: shown, value: 1 }], (v) => v[0]! * v[1]! * 100);
+}
+
 function transformItem(ctx: Ctx, node: AnimaNode): Json {
   const t = node.transform;
   const tr = (p: string, value: number) => ({ track: trackFor(ctx, node.id, p), value });
@@ -222,7 +237,7 @@ function transformItem(ctx: Ctx, node: AnimaNode): Json {
     a: prop(ctx, [tr("transform.originX", t.originX), tr("transform.originY", t.originY)], (v) => v),
     s: prop(ctx, [tr("transform.scaleX", t.scaleX), tr("transform.scaleY", t.scaleY)], (v) => [v[0]! * 100, v[1]! * 100]),
     r: prop(ctx, [tr("transform.rotation", t.rotation)], (v) => v[0]!),
-    o: prop(ctx, [tr("opacity", node.opacity)], (v) => v[0]! * 100),
+    o: opacityProp(ctx, node),
     sk: { a: 0, k: 0 },
     sa: { a: 0, k: 0 },
   };
@@ -343,7 +358,7 @@ export function exportLottie(doc: AnimaDocument, animId?: string | null, warning
         ty: 2,
         refId,
         ks: {
-          o: prop(ctx, [tr("opacity", node.opacity)], (v) => v[0]! * 100),
+          o: opacityProp(ctx, node),
           r: prop(ctx, [tr("transform.rotation", t.rotation)], (v) => v[0]!),
           p: prop(ctx, [tr("transform.x", t.x), tr("transform.y", t.y)], (v) => [v[0]!, v[1]!, 0]),
           a: prop(ctx, [tr("transform.originX", t.originX), tr("transform.originY", t.originY)], (v) => [v[0]! + node.width / 2, v[1]! + node.height / 2, 0]),

@@ -23,7 +23,7 @@ function projectMenu(): MenuItem[] {
   return [
     { label: "New", icon: "docPlus", keys: "Mod+N", onSelect: newDocument },
     { label: "Open", icon: "folder", keys: "Mod+O", onSelect: openDocument },
-    { label: "Import SVG or image", icon: "photo", keys: "Mod+I", onSelect: pickAndImport },
+    { label: "Import SVG, Lottie or image", icon: "photo", keys: "Mod+I", onSelect: pickAndImport },
     "-",
     { label: "Save", icon: "save", keys: "Mod+S", onSelect: () => saveDocument() },
     { label: "Save as", keys: "Mod+Shift+S", onSelect: () => saveDocument(true) },
