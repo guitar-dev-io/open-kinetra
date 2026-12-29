@@ -31,7 +31,7 @@ import { smCommands } from "./commands-sm.js";
 import { Editor } from "./editor.js";
 import type { AnimaDocument } from "./types.js";
 
-export const ANIMA_VERSION = "0.3.0";
+export const ANIMA_VERSION = "0.3.1";
 /** Product name shown to people. Internal ids (`anima` CLI alias, `.anima` files, MCP tool names, bridge) keep the old name. */
 export const PRODUCT_NAME = "Kinetra";
 export const TAGLINE = "Open Source. Infinite Motion.";
