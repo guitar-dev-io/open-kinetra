@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Kinetra",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "identifier": "io.github.guitar-dev-io.kinetra",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -33,6 +33,9 @@
     "shortDescription": "Open Source. Infinite Motion.",
     "longDescription": "Kinetra is a desktop editor for 2D vector graphics and keyframe animation. Every tool is a command that AI agents can run through MCP. Exports Lottie, MP4, GIF, WebM, SVG and PNG.",
     "copyright": "Copyright (c) 2026 Dias Zhumagaliyev. MIT License. Based on RaveAnima by Dias Zhumagaliyev: https://dias.now",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "macOS": {
+      "signingIdentity": "-"
+    }
   }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "anima"
-version = "0.3.0"
+version = "0.3.1"
 description = "Kinetra: 2D vector design and animation for humans and AI agents"
 authors = ["Dias Zhumagaliyev <hello@dias.now>"]
 edition = "2021"
