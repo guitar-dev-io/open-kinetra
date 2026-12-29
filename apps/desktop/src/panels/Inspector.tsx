@@ -462,7 +462,9 @@ function InstanceSection({ node }: { node: Extract<AnimaNode, { type: "instance"
                 <CommitInput label={`Text of ${layer.name}`} value={now} onCommit={(v) => v !== now && set(layer.id, prop, v)} />
               </div>
             ) : (
-              <ColorField value={now} onChange={(c, k) => set(layer.id, prop, c, k && `${k}-${id}-${layer.id}`)} />
+              <div className="ocolor">
+                <ColorField value={now} onChange={(c, k) => set(layer.id, prop, c, k && `${k}-${id}-${layer.id}`)} />
+              </div>
             )}
             {own === undefined ? <i className="slot" /> : <IconButton icon="undo" size={13} label="Use the main's value" onClick={() => set(layer.id, prop, null)} />}
           </div>

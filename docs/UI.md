@@ -16,10 +16,9 @@
 These need new engine or bridge features. The UI does not pretend to have them.
 
 1. **Send a prompt from the window to the agent.** MCP clients call Kinetra, not the other way round, so the panel copies the prompt with its context. A `prompt.*` inbox command that agents poll, or MCP sampling, would close the gap.
-2. **Shared asset library and reusable components.** The document has no symbols. Assets lists images and colours already in the file.
+2. **Shared asset library.** Components, images and colours live in one file and cannot be shared between documents.
 3. **Width and height for paths, groups and text.** The model only stores scale for them.
 4. **Multiple artboards**, and grid snapping (the grid is a visual guide).
 5. **Keyframing gradient stops from the inspector.** The engine supports `fill.stops.0.color` through `keyframe.set`.
-6. **Copy and paste keyframes**, and a value graph editor.
-7. **Export settings** (scale, fps, range) and MOV in the dialog. The CLI already has scale, fps, loops and MOV.
-8. **ffmpeg discovery.** Apps started from Finder may not see a Homebrew ffmpeg on `PATH`.
+6. **Export settings** (scale, fps, range) and MOV in the dialog. The CLI already has scale, fps, loops and MOV.
+7. **ffmpeg discovery.** Apps started from Finder may not see a Homebrew ffmpeg on `PATH`.

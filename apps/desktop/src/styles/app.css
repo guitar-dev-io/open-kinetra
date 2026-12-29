@@ -211,6 +211,8 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 12p
 .row.prop > output { flex: 0 0 40px; text-align: right; font-variant-numeric: tabular-nums; }
 .row.prop > input[type="range"] + .field { flex: 0 0 72px; }
 .slot { flex: 0 0 22px; }
+.ocolor { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ocolor .hex { flex: 1; min-width: 0; }
 .override { display: grid; grid-template-columns: 70px minmax(0, 1fr) 22px; align-items: center; gap: var(--s2); color: var(--text-2); }
 .chips { display: flex; flex-wrap: wrap; gap: var(--s1); }
 .align { justify-content: space-between; }
@@ -323,6 +325,32 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 12p
 .tl-box { position: absolute; z-index: 2; border: 1px solid var(--accent); background: var(--accent-soft); pointer-events: none; }
 .tl-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--text-2); text-align: center; }
 .tl-empty b { color: var(--text); font-size: 13px; }
+
+/* graph editor */
+.graph { position: relative; display: flex; }
+.graph > .tl-name { flex-direction: column; align-items: stretch; padding: 4px 0; overflow-y: auto; }
+.gname { display: flex; align-items: center; flex: none; height: 26px; padding-right: 6px; color: var(--text-2); }
+.gname:hover { background: var(--elevated); }
+.gname.on { color: var(--text); }
+.gname button:first-child { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: 100%; padding: 0 6px; text-align: left; }
+.gthumb { flex: 0 0 18px; }
+.swatch-line { flex: 0 0 12px; height: 3px; border-radius: 2px; background: var(--k); opacity: 0.35; }
+.gname.on .swatch-line { opacity: 1; }
+.graph svg { flex: none; touch-action: none; }
+.gline { stroke: var(--border); stroke-width: 1; }
+.gline.zero { stroke: var(--text-3); stroke-opacity: 0.6; }
+.gcurve { fill: none; stroke-width: 2; }
+.gkey { cursor: grab; }
+.gkey rect { fill: var(--k); }
+.gkey:hover rect { scale: 1.2; }
+.gkey.on rect { fill: var(--text); stroke: var(--k); stroke-width: 2; }
+.graph .hit { fill: transparent; stroke: none; }
+.garm line { stroke: var(--text-2); }
+.garm circle { fill: var(--surface); stroke: var(--text); stroke-width: 1.5; cursor: grab; }
+.gbox { fill: var(--accent-soft); stroke: var(--accent); }
+.gaxis { position: sticky; left: var(--names); order: 1; flex: none; width: 0; pointer-events: none; }
+.graph svg { order: 2; }
+.gaxis span { position: absolute; left: 4px; transform: translateY(-100%); color: var(--text-2); font-size: 11px; font-variant-numeric: tabular-nums; }
 
 /* ---------- state machine ---------- */
 .sm-empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s3); padding: var(--s4); color: var(--text-2); max-width: 560px; line-height: 1.5; }

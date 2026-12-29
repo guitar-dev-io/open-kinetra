@@ -1,4 +1,4 @@
-import type { AnimaDocument, Animation, Track } from "@kinetra/core";
+import { applyEase, easeToCubic, type AnimaDocument, type Animation, type Ease, type Keyframe, type Track } from "@kinetra/core";
 
 // Pure timeline logic (rows, ruler, timecode, key dragging), kept out of the component so it can be tested.
 
@@ -110,4 +110,88 @@ export function moveKeys(anim: Animation, keys: KeyRef[], delta: number): { from
     if (track.keys.some((k) => same(k.time, to) && !keys.some((s) => s.nodeId === from.nodeId && s.prop === from.prop && same(s.time, k.time)))) return null;
   }
   return steps.map((s) => ({ ...s, to: Math.max(0, s.to) })).sort((a, b) => (delta > 0 ? b.from.time - a.from.time : a.from.time - b.from.time));
+}
+
+// ---------- graph editor ----------
+
+export type NumKey = Omit<Keyframe, "value"> & { value: number };
+
+export interface Curve {
+  nodeId: string;
+  prop: string;
+  keys: NumKey[];
+}
+
+/** Tracks that can be drawn as a value over time. */
+export function curvesOf(anim: Animation | undefined, nodeIds: string[]): Curve[] {
+  const list = (anim?.tracks ?? []).filter((t) => nodeIds.includes(t.nodeId) && t.keys.length > 0 && t.keys.every((k) => typeof k.value === "number"));
+  return list.sort((a, b) => nodeIds.indexOf(a.nodeId) - nodeIds.indexOf(b.nodeId)).map((t) => ({ nodeId: t.nodeId, prop: t.prop, keys: t.keys as NumKey[] }));
+}
+
+/** Bezier handles of the segment that leaves keys[i], in seconds and value units. Null for a hold, a flat segment or the last key. */
+export function handlesOf(keys: NumKey[], i: number): { out: [number, number]; in: [number, number] } | null {
+  const a = keys[i], b = keys[i + 1];
+  const c = a && b && a.value !== b.value ? easeToCubic(a.ease) : null;
+  if (!a || !b || !c) return null;
+  const dt = b.time - a.time, dv = b.value - a.value;
+  return { out: [a.time + c[0] * dt, a.value + c[1] * dv], in: [a.time + c[2] * dt, a.value + c[3] * dv] };
+}
+
+/** The easing after dragging one handle of the segment that leaves keys[i] to (time, value). */
+export function dragHandle(keys: NumKey[], i: number, side: "out" | "in", time: number, value: number): Ease | null {
+  const a = keys[i], b = keys[i + 1];
+  const c = a && b ? easeToCubic(a.ease) : null;
+  if (!a || !b || !c || a.value === b.value) return null;
+  const round = (v: number) => Math.round(v * 100) / 100;
+  const next = [...c] as [number, number, number, number];
+  const o = side === "out" ? 0 : 2;
+  next[o] = round(Math.min(1, Math.max(0, (time - a.time) / (b.time - a.time))));
+  next[o + 1] = round(Math.min(3, Math.max(-2, (value - a.value) / (b.value - a.value))));
+  return { cubic: next };
+}
+
+/** SVG path of a curve from 0 to the end of the clip. Eases are cubic in time and value, so segments are exact. */
+export function curvePath(keys: NumKey[], duration: number, tx: (t: number) => number, vy: (v: number) => number): string {
+  const p = (t: number, v: number) => `${+tx(t).toFixed(2)} ${+vy(v).toFixed(2)}`;
+  const first = keys[0]!, last = keys[keys.length - 1]!;
+  let d = `M${p(0, first.value)}L${p(first.time, first.value)}`;
+  for (let i = 0; i + 1 < keys.length; i++) {
+    const a = keys[i]!, b = keys[i + 1]!;
+    const h = handlesOf(keys, i);
+    if (h) d += `C${p(...h.out)} ${p(...h.in)} ${p(b.time, b.value)}`;
+    else d += `L${p(b.time, a.value)}L${p(b.time, b.value)}`;
+  }
+  return `${d}L${p(Math.max(duration, last.time), last.value)}`;
+}
+
+/** Lowest and highest value drawn, overshoot included, with a little air. */
+export function valueRange(curves: Curve[]): [number, number] {
+  const vs = curves.flatMap((c) => c.keys.flatMap((k, i) => {
+    if (!handlesOf(c.keys, i)) return [k.value];
+    const next = c.keys[i + 1]!.value;
+    return Array.from({ length: 13 }, (_, s) => k.value + (next - k.value) * applyEase(k.ease, s / 12));
+  }));
+  if (!vs.length) return [0, 1];
+  const lo = Math.min(...vs), hi = Math.max(...vs);
+  const pad = hi - lo > 1e-9 ? (hi - lo) * 0.12 : Math.max(Math.abs(hi) * 0.1, 0.5);
+  return [lo - pad, hi + pad];
+}
+
+/** Round gridline values between lo and hi, about `count` of them. */
+export function valueTicks(lo: number, hi: number, count: number): number[] {
+  const raw = (hi - lo) / Math.max(1, count);
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw)!;
+  const out: number[] = [];
+  for (let i = Math.ceil(lo / step); i * step <= hi; i++) out.push(+(i * step).toPrecision(10));
+  return out;
+}
+
+const UNIT = new Set(["opacity", "trimStart", "trimEnd"]);
+const POSITIVE = new Set(["width", "height", "radius", "innerRadius", "cornerRadius", "stroke.width", "blur", "shadow.blur", "fontSize"]);
+/** Keep a dragged value legal for its property, rounded to what one pixel can show. */
+export function legalValue(prop: string, v: number, perPixel: number): number {
+  const step = 10 ** Math.floor(Math.log10(Math.max(1e-6, perPixel)));
+  const r = +(Math.round(v / step) * step).toFixed(6);
+  return UNIT.has(prop) ? Math.min(1, Math.max(0, r)) : POSITIVE.has(prop) ? Math.max(0, r) : r;
 }

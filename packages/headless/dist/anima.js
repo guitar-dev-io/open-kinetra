@@ -8342,17 +8342,23 @@ function gradient(p) {
   const geo = p.type === "linear" ? { t: 1, s: { a: 0, k: [p.from.x, p.from.y] }, e: { a: 0, k: [p.to.x, p.to.y] } } : { t: 2, s: { a: 0, k: [p.center.x, p.center.y] }, e: { a: 0, k: [p.center.x + p.radius, p.center.y] }, h: { a: 0, k: 0 }, a: { a: 0, k: 0 } };
   return { ...geo, g: { p: stops.length, k: { a: 0, k } } };
 }
+function alphaProp(ctx, track, value) {
+  const alpha = (c) => parseColor(String(c)).a;
+  const keys = track?.keys.map((k) => ({ ...k, value: alpha(k.value) }));
+  const still2 = !keys || keys.every((k) => k.value === keys[0].value);
+  return prop(ctx, [{ track: still2 ? void 0 : { ...track, keys }, value: keys?.[0]?.value ?? alpha(value) }], (v) => v[0] * 100);
+}
 function paintItems(ctx, node2) {
   const items = [];
   const s = node2.stroke;
   if (s && s.width > 0 && s.paint.type !== "none") {
     const base = { o: { a: 0, k: 100 }, w: prop(ctx, [{ track: trackFor(ctx, node2.id, "stroke.width"), value: s.width }], (v) => v[0]), lc: LINE_CAP[s.cap], lj: LINE_JOIN[s.join], ml: 4 };
-    if (s.paint.type === "solid") items.push({ ty: "st", nm: "Stroke", ...base, c: colorProp(ctx, trackFor(ctx, node2.id, "stroke.paint.color"), s.paint.color) });
+    if (s.paint.type === "solid") items.push({ ty: "st", nm: "Stroke", ...base, o: alphaProp(ctx, trackFor(ctx, node2.id, "stroke.paint.color"), s.paint.color), c: colorProp(ctx, trackFor(ctx, node2.id, "stroke.paint.color"), s.paint.color) });
     else items.push({ ty: "gs", nm: "Stroke", ...base, ...gradient(s.paint) });
   }
   const isClosed = node2.type !== "path" || node2.closed || node2.subpaths.some((c) => c.closed);
   const r = node2.type === "path" && node2.fillRule === "evenodd" ? 2 : 1;
-  if (isClosed && node2.fill.type === "solid") items.push({ ty: "fl", nm: "Fill", o: { a: 0, k: 100 }, r, c: colorProp(ctx, trackFor(ctx, node2.id, "fill.color"), node2.fill.color) });
+  if (isClosed && node2.fill.type === "solid") items.push({ ty: "fl", nm: "Fill", o: alphaProp(ctx, trackFor(ctx, node2.id, "fill.color"), node2.fill.color), r, c: colorProp(ctx, trackFor(ctx, node2.id, "fill.color"), node2.fill.color) });
   else if (isClosed && (node2.fill.type === "linear" || node2.fill.type === "radial")) items.push({ ty: "gf", nm: "Fill", o: { a: 0, k: 100 }, r, ...gradient(node2.fill) });
   return items;
 }
@@ -29198,6 +29204,28 @@ var Editor = class {
 var Id = external_exports.string().min(1);
 var Time = external_exports.number().finite().min(0);
 var TRIM_FIELDS = ["trimStart", "trimEnd", "trimOffset"];
+function putKey(doc, anim, nodeId, prop2, key) {
+  const node2 = getNode(doc, nodeId);
+  if (node2.type === "instance" && (prop2 === "delay" || prop2 === "speed" || prop2.startsWith("overrides"))) throw new Error(`prop: "${prop2}" of an instance cannot be animated. Set it with node.update or component.override`);
+  const current = getProp(node2, prop2);
+  if (current === void 0) throw new Error(`${node2.type} node has no property "${prop2}"`);
+  let value = key.value === void 0 ? clone(current) : key.value;
+  if (typeof current === "number" && typeof value !== "number") throw new Error(`"${prop2}" needs a number`);
+  if (typeof current === "string" && typeof value !== "string") throw new Error(`"${prop2}" needs a colour string`);
+  if (prop2 === "points" && node2.type === "path") value = external_exports.array(PathPointSchema).parse(value);
+  let track = anim.tracks.find((t) => t.nodeId === nodeId && t.prop === prop2);
+  if (!track) {
+    track = { nodeId, prop: prop2, keys: [] };
+    anim.tracks.push(track);
+  }
+  upsertKey(track, { time: key.time, value, ease: key.ease });
+  if (key.time > anim.duration) anim.duration = key.time;
+  return track;
+}
+var KeyClip = external_exports.object({
+  format: external_exports.literal("anima-keys"),
+  keys: external_exports.array(external_exports.object({ nodeId: Id, prop: external_exports.string().min(1), time: Time, value: external_exports.unknown(), ease: EaseSchema })).min(1)
+});
 var TYPE_FIELDS = {
   group: ["clip"],
   instance: ["source", "animation", "delay", "speed"],
@@ -29609,22 +29637,8 @@ var coreCommands = [
     params: external_exports.object({ nodeId: Id, prop: external_exports.string().min(1), time: Time, value: external_exports.unknown().optional(), ease: EaseSchema.default("easeInOut"), animation: Id.optional() }),
     mutates: true,
     run: ({ doc }, p) => {
-      const node2 = getNode(doc, p.nodeId);
       const anim = getAnimation(doc, p.animation);
-      if (node2.type === "instance" && (p.prop === "delay" || p.prop === "speed" || p.prop.startsWith("overrides"))) throw new Error(`prop: "${p.prop}" of an instance cannot be animated. Set it with node.update or component.override`);
-      const current = getProp(node2, p.prop);
-      if (current === void 0) throw new Error(`${node2.type} node has no property "${p.prop}"`);
-      let value = p.value === void 0 ? clone(current) : p.value;
-      if (typeof current === "number" && typeof value !== "number") throw new Error(`"${p.prop}" needs a number`);
-      if (typeof current === "string" && typeof value !== "string") throw new Error(`"${p.prop}" needs a colour string`);
-      if (p.prop === "points" && node2.type === "path") value = external_exports.array(PathPointSchema).parse(value);
-      let track = anim.tracks.find((t) => t.nodeId === p.nodeId && t.prop === p.prop);
-      if (!track) {
-        track = { nodeId: p.nodeId, prop: p.prop, keys: [] };
-        anim.tracks.push(track);
-      }
-      upsertKey(track, { time: p.time, value, ease: p.ease });
-      if (p.time > anim.duration) anim.duration = p.time;
+      const track = putKey(doc, anim, p.nodeId, p.prop, { time: p.time, value: p.value, ease: p.ease });
       return { animation: anim.id, keys: track.keys.length };
     }
   }),
@@ -29674,6 +29688,56 @@ var coreCommands = [
       upsertKey(track, { ...key, time: p.to });
       if (p.to > anim.duration) anim.duration = p.to;
       return { ok: true };
+    }
+  }),
+  defineCommand({
+    id: "keyframe.copy",
+    title: "Copy keyframes",
+    description: "Read keyframes as a clip for keyframe.paste. keys lists {nodeId, prop, time}; or give nodeId (optionally prop) for all keys of a layer.",
+    params: external_exports.object({ keys: external_exports.array(external_exports.object({ nodeId: Id, prop: external_exports.string(), time: Time })).min(1).optional(), nodeId: Id.optional(), prop: external_exports.string().optional(), animation: Id.optional() }),
+    mutates: false,
+    run: ({ doc }, p) => {
+      const anim = getAnimation(doc, p.animation);
+      if (!p.keys && !p.nodeId) throw new Error("keys: give a list of {nodeId, prop, time}, or a nodeId to copy all its keyframes");
+      const found = p.keys ? p.keys.map((r) => {
+        const key = anim.tracks.find((t) => t.nodeId === r.nodeId && t.prop === r.prop)?.keys.find((k) => Math.abs(k.time - r.time) < 1e-6);
+        if (!key) throw new Error(`No keyframe at ${r.time}s on ${r.nodeId}.${r.prop}`);
+        return { nodeId: r.nodeId, prop: r.prop, ...clone(key) };
+      }) : anim.tracks.filter((t) => t.nodeId === p.nodeId && (p.prop === void 0 || t.prop === p.prop)).flatMap((t) => t.keys.map((k) => ({ nodeId: t.nodeId, prop: t.prop, ...clone(k) })));
+      if (!found.length) throw new Error(`nodeId: ${p.nodeId}${p.prop ? `.${p.prop}` : ""} has no keyframes in "${anim.name}"`);
+      const start = Math.min(...found.map((k) => k.time));
+      return { clip: { format: "anima-keys", keys: found.map((k) => ({ ...k, time: +(k.time - start).toFixed(6) })) } };
+    }
+  }),
+  defineCommand({
+    id: "keyframe.paste",
+    title: "Paste keyframes",
+    description: "Paste a clip from keyframe.copy so its first key lands on time (default: the playhead). Without nodeIds the keys go back to their own layers; with nodeIds a clip of one layer goes to each of them, and a clip of several layers needs the same number, in order. Properties a target does not have are skipped. The animation grows when needed.",
+    params: external_exports.object({ clip: KeyClip, time: Time.optional(), nodeIds: external_exports.array(Id).min(1).optional(), animation: Id.optional() }),
+    mutates: true,
+    run: ({ doc, editor }, p) => {
+      const anim = getAnimation(doc, p.animation);
+      const from = [...new Set(p.clip.keys.map((k) => k.nodeId))];
+      if (p.nodeIds && from.length > 1 && from.length !== p.nodeIds.length) throw new Error(`nodeIds: the clip has keys of ${from.length} layers, give ${from.length} ids or leave nodeIds out`);
+      const start = p.time ?? editor.state.time;
+      const keys = [];
+      const skipped = /* @__PURE__ */ new Set();
+      for (const k of p.clip.keys) {
+        const targets = !p.nodeIds ? [k.nodeId] : from.length > 1 ? [p.nodeIds[from.indexOf(k.nodeId)]] : p.nodeIds;
+        for (const nodeId of targets) {
+          const node2 = getNode(doc, nodeId);
+          const current = getProp(node2, k.prop);
+          if (current === void 0 || typeof current !== typeof k.value || Array.isArray(current) !== Array.isArray(k.value)) {
+            skipped.add(`${nodeId}.${k.prop}`);
+            continue;
+          }
+          const time3 = +(start + k.time).toFixed(4);
+          putKey(doc, anim, nodeId, k.prop, { time: time3, value: clone(k.value), ease: k.ease });
+          keys.push({ nodeId, prop: k.prop, time: time3 });
+        }
+      }
+      if (!keys.length) throw new Error(`nodeIds: none of these layers has ${[...new Set(p.clip.keys.map((k) => k.prop))].join(", ")}`);
+      return { animation: anim.id, keys, ...skipped.size ? { skipped: [...skipped] } : {} };
     }
   }),
   defineCommand({
@@ -31986,6 +32050,7 @@ stroke: "#hex" | null | {paint, width, join:"round", cap:"round"}.
 
 ## Animation
 anim.new creates a timeline and makes it active. keyframe.set {nodeId, prop, time, value, ease}.
+keyframe.copy + keyframe.paste {clip, time, nodeIds} repeat a move later or give it to other layers.
 Props: transform.x/y/rotation/scaleX/scaleY/originX/originY, opacity, width, height, cornerRadius,
 radius, innerRadius, fill.color, stroke.width, stroke.paint.color, blur, shadow.x/y/blur/color,
 trimStart, trimEnd, trimOffset, fontSize, letterSpacing, points (path morph: same point count).

@@ -111,7 +111,7 @@ function ExportDialog() {
 
 const KEYS: [string, [string, string][]][] = [
   ["Tools", [["Select", "V"], ["Pen", "P"], ["Rectangle", "R"], ["Ellipse", "O"], ["Polygon", "U"], ["Star", "S"], ["Text", "T"], ["Hand", "H"], ["Zoom", "Z"]]],
-  ["Animate", [["Design / Animate", "Tab"], ["Play / pause", "Space"], ["Key the selection", "K"], ["Previous / next frame", ", ."], ["Start / end", "Home End"], ["Select more keys", "Shift+Click"], ["Select keys in an area", "Shift+Drag"]]],
+  ["Animate", [["Design / Animate", "Tab"], ["Play / pause", "Space"], ["Key the selection", "K"], ["Previous / next frame", ", ."], ["Start / end", "Home End"], ["Select more keys", "Shift+Click"], ["Select keys in an area", "Shift+Drag"], ["Copy / paste keys", "Mod+C V"]]],
   ["View", [["Pan", "Space+Drag"], ["Zoom", "Mod+Wheel"], ["Fit artboard", "Shift+1"], ["100%", "Mod+0"], ["Grid", "G"], ["Canvas only", "Mod+\\"], ["Preview", "Mod+Enter"]]],
   ["Edit", [["Undo", "Mod+Z"], ["Redo", "Mod+Shift+Z"], ["Duplicate", "Mod+D"], ["Group / ungroup", "Mod+G"], ["Order", "Mod+[ ]"], ["Nudge 1 / 10 px", "Arrows"], ["Save", "Mod+S"], ["Export", "Mod+E"]]],
 ];

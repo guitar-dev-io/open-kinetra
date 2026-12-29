@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createEditor, type Animation } from "@kinetra/core";
-import { buildRows, moveKeys, parseTimecode, rulerSteps, timecode } from "../src/timeline";
+import { buildRows, curvePath, curvesOf, dragHandle, handlesOf, legalValue, moveKeys, valueRange, valueTicks, parseTimecode, rulerSteps, timecode } from "../src/timeline";
 
 function scene() {
   const ed = createEditor();
@@ -62,5 +62,47 @@ describe("time", () => {
   it("keeps ruler labels apart and shows frames when zoomed in", () => {
     for (const px of [2, 20, 100, 500, 4000]) expect(rulerSteps(px, 60)[0] * px).toBeGreaterThanOrEqual(64);
     expect(rulerSteps(600, 60)[1]).toBeCloseTo(1 / 60);
+  });
+});
+
+describe("graph editor", () => {
+  const keys = [{ time: 0, value: 0, ease: "easeInOut" as const }, { time: 2, value: 100, ease: "hold" as const }, { time: 3, value: 50, ease: "linear" as const }];
+
+  it("lists number tracks only", () => {
+    const ed = scene();
+    ed.execute("keyframe.set", { nodeId: "n1", prop: "fill.color", time: 0, value: "#ff0000" });
+    expect(curvesOf(anim(ed), ["n1"]).map((c) => c.prop)).toEqual(["transform.x", "transform.y", "opacity"]);
+    expect(curvesOf(anim(ed), ["n2"])).toEqual([]);
+  });
+
+  it("puts handles where the easing says, and none on holds or the last key", () => {
+    expect(handlesOf(keys, 0)).toEqual({ out: [0.84, 0], in: [1.16, 100] });
+    expect(handlesOf(keys, 1)).toBeNull();
+    expect(handlesOf(keys, 2)).toBeNull();
+  });
+
+  it("turns a dragged handle into an easing, inside legal bounds", () => {
+    expect(dragHandle(keys, 0, "out", 1, 50)).toEqual({ cubic: [0.5, 0.5, 0.58, 1] });
+    expect(dragHandle(keys, 0, "in", 9, 900)).toEqual({ cubic: [0.42, 0, 1, 3] });
+    expect(dragHandle(keys, 1, "out", 1, 50)).toBeNull();
+  });
+
+  it("draws exact beziers and steps", () => {
+    const id = (v: number) => v;
+    expect(curvePath(keys, 4, id, id)).toBe("M0 0L0 0C0.84 0 1.16 100 2 100L3 100L3 50L4 50");
+  });
+
+  it("fits overshoot and picks round gridlines", () => {
+    const [lo, hi] = valueRange([{ nodeId: "a", prop: "opacity", keys: [{ time: 0, value: 0, ease: "backOut" }, { time: 1, value: 10, ease: "linear" }] }]);
+    expect(lo).toBeLessThan(0);
+    expect(hi).toBeGreaterThan(10.9);
+    expect(valueTicks(-12, 112, 5)).toEqual([0, 50, 100]);
+    expect(valueRange([{ nodeId: "a", prop: "opacity", keys: [{ time: 0, value: 1, ease: "linear" }] }])).toEqual([0.5, 1.5]);
+  });
+
+  it("keeps dragged values legal", () => {
+    expect(legalValue("opacity", 1.3, 0.01)).toBe(1);
+    expect(legalValue("width", -4, 1)).toBe(0);
+    expect(legalValue("transform.x", 123.456, 0.5)).toBe(123.5);
   });
 });

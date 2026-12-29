@@ -12,8 +12,9 @@ action in the window is a typed command that an agent can run over MCP or the CL
 > Kinetra is a fork of [RaveAnima](https://github.com/vibecoderkz/raveanima) by Dias Zhumagaliyev, under the same MIT
 > License. The engine, renderer, file format, MCP server and CLI come from that project.
 
-- **Draw**: rectangles, ellipses, polygons, stars, pen paths with editable points, text, images, groups, solid and gradient fills, strokes, trim paths. SVG import turns files into native editable shapes.
-- **Animate**: timelines with loop / ping-pong, keyframes on any numeric or colour property, path morphing, easing presets and a cubic-bezier editor, auto-key in Animate mode, animation presets.
+- **Draw**: rectangles, ellipses, polygons, stars, pen paths with editable points, text, images, groups, solid and gradient fills, strokes, trim paths. SVG import turns files into native editable shapes. Reusable components with linked instances.
+- **Animate**: timelines with loop / ping-pong, keyframes on any numeric or colour property, path morphing, easing presets, a cubic-bezier editor and a value graph editor, copy and paste keyframes, auto-key in Animate mode, animation presets.
+- **Import Lottie**: opens Lottie JSON as editable layers with keyframes, and lists what it had to approximate.
 - **Interact**: state machines with inputs, states, transitions and pointer listeners, played by the `<anima-player>` web component.
 - **Export**: Lottie JSON (lottie-web, iOS, Android, Flutter, Skottie), a self-contained interactive HTML page, MP4, GIF, WebM with alpha, MOV, SVG, PNG.
 - **For agents**: every action is a typed command with undo. Agents drive the open window live, or work headless without any window, through MCP or the CLI.
@@ -93,7 +94,7 @@ npx tsx examples/owl-interactive.ts   # adds hover and click states
 
 | Path | What |
 | --- | --- |
-| `packages/core` | Document model, command registry with undo, animation evaluation, state machines, renderer (Canvas2D API), SVG import, SVG and Lottie export. Pure TypeScript, no DOM needed. |
+| `packages/core` | Document model, command registry with undo, animation evaluation, state machines, renderer (Canvas2D API), SVG and Lottie import and export. Pure TypeScript, no DOM needed. |
 | `packages/headless` | Skia rendering (`@napi-rs/canvas`), ffmpeg video, the `kinetra` CLI and the MCP server. |
 | `packages/player` | `<anima-player>` web component for any web page. |
 | `apps/desktop` | Tauri 2 app: React UI in the webview, Rust shell for files, video export and the agent bridge. |

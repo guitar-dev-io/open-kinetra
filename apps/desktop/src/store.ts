@@ -282,7 +282,43 @@ export function clearAutosave() {
 
 // ---------- clipboard ----------
 let clipboard: unknown = null;
+/** Copy the keyframes selected in the timeline. */
+export async function copyKeys(cut = false): Promise<boolean> {
+  const anim = editor.doc.animations.find((a) => a.id === editor.doc.activeAnimation);
+  const keys = ui.selectedKeys.filter((k) => anim?.tracks.some((t) => t.nodeId === k.nodeId && t.prop === k.prop && t.keys.some((x) => Math.abs(x.time - k.time) < 1e-6)));
+  const r = keys.length ? run<{ clip: unknown }>("keyframe.copy", { keys }) : undefined;
+  if (!r) return false;
+  clipboard = r.clip;
+  if (cut) {
+    editor.batch(keys.map((k) => ({ command: "keyframe.delete", params: { ...k } })));
+    setUi({ selectedKeys: [] });
+  }
+  toast(`${cut ? "Cut" : "Copied"} ${keys.length} keyframe${keys.length > 1 ? "s" : ""}`);
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(r.clip));
+  } catch {
+    /* the in-app copy still works */
+  }
+  return true;
+}
+const formatOf = (v: unknown) => (v as { format?: string } | null)?.format;
+export const hasCopiedKeys = () => formatOf(clipboard) === "anima-keys";
+
+/** A clip of one layer goes to the selected layers, several layers get their own keys back. */
+function pasteKeys(clip: unknown) {
+  const { keys } = clip as { keys: { nodeId: string }[] };
+  const one = new Set(keys.map((k) => k.nodeId)).size === 1;
+  const sel = editor.state.selection;
+  const r = run<{ keys: SelectedKey[]; skipped?: string[] }>("keyframe.paste", { clip, ...(one && sel.length ? { nodeIds: sel } : {}) });
+  if (!r) return;
+  setUi({ mode: "animate", selectedKeys: r.keys });
+  toast(`Pasted ${r.keys.length} keyframe${r.keys.length > 1 ? "s" : ""}${r.skipped ? `, skipped ${r.skipped.length} the layer cannot have` : ""}`);
+}
+
 export async function copySelection(cut = false) {
+  // Keys win while their layer is still the selected one.
+  const last = ui.selectedKeys[ui.selectedKeys.length - 1];
+  if (last && editor.state.selection.includes(last.nodeId) && (await copyKeys(cut))) return;
   const ids = editor.state.selection;
   if (!ids.length) return;
   const r = run<{ fragment: unknown }>("node.copy", { ids });
@@ -312,10 +348,11 @@ export async function pasteClipboard() {
   if (text) {
     try {
       const parsed = JSON.parse(text);
-      if (parsed?.format === "anima-fragment") frag = parsed;
+      if (parsed?.format === "anima-fragment" || parsed?.format === "anima-keys") frag = parsed;
     } catch {
       /* not ours */
     }
   }
+  if (formatOf(frag) === "anima-keys") return pasteKeys(frag);
   if (frag) run("node.paste", { fragment: frag, offsetX: 20, offsetY: 20 });
 }
