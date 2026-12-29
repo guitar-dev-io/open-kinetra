@@ -64,6 +64,13 @@ fn write_binary_file(request: Request) -> Result<(), String> {
 
 // ---------- video export (raw RGBA frames piped into ffmpeg) ----------
 
+/// Convert with the BT.709 matrix and tag the stream, otherwise players guess and brand colours shift.
+/// Keep in step with `renderVideo` in packages/headless/src/render.ts.
+const BT709: [&str; 10] = [
+    "-vf", "scale=out_color_matrix=bt709:out_range=tv", "-colorspace", "bt709", "-color_primaries", "bt709",
+    "-color_trc", "bt709", "-color_range", "tv",
+];
+
 fn encoder_args(format: &str) -> Result<Vec<&'static str>, String> {
     Ok(match format {
         "mp4" => vec!["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-movflags", "+faststart"],
@@ -75,10 +82,13 @@ fn encoder_args(format: &str) -> Result<Vec<&'static str>, String> {
 }
 
 #[tauri::command]
-fn video_start(video: State<Video>, path: String, width: u32, height: u32, fps: u32, format: String) -> Result<(), String> {
+fn video_start(video: State<Video>, path: String, width: u32, height: u32, fps: f64, format: String) -> Result<(), String> {
     let size = format!("{width}x{height}");
     let rate = fps.to_string();
     let mut args: Vec<&str> = vec!["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &size, "-r", &rate, "-i", "-"];
+    if format != "gif" {
+        args.extend(BT709);
+    }
     args.extend(encoder_args(&format)?);
     args.push(&path);
     let mut child = Command::new("ffmpeg")

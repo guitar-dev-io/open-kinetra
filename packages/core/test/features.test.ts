@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createEditor, evaluate, exportLottie, exportSvg, migrateDocument, nodeBounds, renderDocument, splitCubic, trimContours, type Ctx2D, type Fragment } from "../src/index.js";
+import { createEditor, evaluate, exportLottie, videoFps, exportSvg, migrateDocument, nodeBounds, renderDocument, splitCubic, trimContours, type Ctx2D, type Fragment } from "../src/index.js";
 
 function recorder() {
   const calls: { name: string; args: unknown[] }[] = [];
@@ -175,5 +175,30 @@ describe("svg import command", () => {
     expect(frame.transform.x).toBe(200); // (10..90)*4 -> centre 200
     expect(nodeBounds(ed.doc, inner)).toEqual({ x: 40, y: 40, width: 320, height: 320 });
     expect(ed.doc.nodes[g.children[1]!]!.fill.type).toBe("linear");
+  });
+});
+
+describe("export fidelity", () => {
+  type L = { layers: { nm: string; shapes: { it: { ty: string; o?: { k: number }; c?: { k: number[] } }[] }[] }[] };
+  const bg = (background: string) => {
+    const ed = createEditor();
+    ed.execute("doc.setProps", { background });
+    return (exportLottie(ed.doc) as unknown as L).layers.find((l) => l.nm === "Background")?.shapes[0]!.it.find((i) => i.ty === "fl");
+  };
+
+  it("keeps a transparent artboard transparent in Lottie", () => {
+    expect(bg("#3a2cff00")).toBeUndefined();
+    expect(bg("#3a2cff80")!.o!.k).toBeCloseTo(50.2, 1);
+    expect(bg("#3a2cff")!.o!.k).toBe(100);
+  });
+
+  it("gives GIF frame delays browsers play at full speed", () => {
+    for (const fps of [1, 12, 24, 30, 50, 60, 120]) {
+      const delay = 100 / videoFps("gif", fps);
+      expect(delay).toBeCloseTo(Math.round(delay), 9);
+      expect(delay).toBeGreaterThanOrEqual(2);
+    }
+    expect(videoFps("gif", 60)).toBe(50);
+    expect(videoFps("mp4", 60)).toBe(60);
   });
 });

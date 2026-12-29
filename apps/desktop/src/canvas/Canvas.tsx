@@ -389,7 +389,6 @@ export function Canvas() {
   };
 
   // State machine preview: the canvas behaves like the player, pointer events go to listeners, nothing is editable.
-  const previewHover = useRef<string | null>(null);
   const previewPointer = (e: React.PointerEvent, kind: "move" | "down" | "up") => {
     const rt = smRuntime;
     if (!rt) return;
@@ -409,10 +408,7 @@ export function Canvas() {
     }
     cv.current!.style.cursor = over ? "pointer" : "default";
     if (kind === "move") {
-      if (hit === previewHover.current) return;
-      if (previewHover.current) rt.pointer("leave", previewHover.current);
-      if (hit) rt.pointer("enter", hit);
-      previewHover.current = hit;
+      if (!rt.hover(hit)) return;
     } else if (hit) {
       rt.pointer(kind, hit);
       if (kind === "up") rt.pointer("click", hit);
@@ -696,10 +692,7 @@ export function Canvas() {
         onPointerLeave={() => {
           hover.current = null;
           draw();
-          if (!smRuntime || !previewHover.current) return;
-          smRuntime.pointer("leave", previewHover.current);
-          previewHover.current = null;
-          refresh();
+          if (smRuntime?.hover(null)) refresh();
         }}
         onWheel={onWheel}
         onDoubleClick={onDoubleClick}

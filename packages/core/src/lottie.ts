@@ -352,8 +352,10 @@ export function exportLottie(doc: AnimaDocument, animId?: string | null, warning
     const masks = layerMask(ctx, doc, node);
     layers.unshift({ ...base, ty: 4, ks: IDENTITY_KS, shapes: [g], ...(masks ? { hasMask: true, masksProperties: masks } : {}) });
   });
-  // Background as the bottom layer so players show the artboard colour.
-  layers.push({
+  // Background as the bottom layer so players show the artboard colour. Players ignore alpha inside a colour, so it
+  // goes to the fill opacity, and a fully transparent artboard gets no layer at all.
+  const bgOpacity = r3(parseColor(doc.background).a * 100);
+  if (bgOpacity > 0) layers.push({
     ddd: 0,
     ind: doc.root.length + 1,
     ty: 4,
@@ -368,7 +370,7 @@ export function exportLottie(doc: AnimaDocument, animId?: string | null, warning
         np: 3,
         it: [
           { ty: "rc", d: 1, p: { a: 0, k: [doc.width / 2, doc.height / 2] }, s: { a: 0, k: [doc.width, doc.height] }, r: { a: 0, k: 0 } },
-          { ty: "fl", o: { a: 0, k: 100 }, r: 1, c: { a: 0, k: colorVec(doc.background) } },
+          { ty: "fl", o: { a: 0, k: bgOpacity }, r: 1, c: { a: 0, k: [...colorVec(doc.background).slice(0, 3), 1] } },
           { ty: "tr", p: { a: 0, k: [0, 0] }, a: { a: 0, k: [0, 0] }, s: { a: 0, k: [100, 100] }, r: { a: 0, k: 0 }, o: { a: 0, k: 100 }, sk: { a: 0, k: 0 }, sa: { a: 0, k: 0 } },
         ],
       },

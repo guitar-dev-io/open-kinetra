@@ -1,4 +1,4 @@
-import { embedHtml, exportLottie, exportSvg, getAnimation, renderDocument, evaluate, type AnimaDocument, type Ctx2D } from "@kinetra/core";
+import { embedHtml, exportLottie, exportSvg, getAnimation, renderDocument, evaluate, videoFps, type AnimaDocument, type Ctx2D } from "@kinetra/core";
 import playerJs from "../../../packages/player/dist/anima-player.iife.js?raw";
 import { serveAgent, setBridge, type BridgeParams } from "./agent";
 import { clearAutosave, editor, getUi, images, setUi, toast } from "./store";
@@ -132,7 +132,7 @@ async function writeBinary(path: string, bytes: Uint8Array) {
 async function exportVideo(doc: AnimaDocument, path: string, kind: ExportKind) {
   const { invoke } = await tauri();
   const anim = doc.activeAnimation ? getAnimation(doc) : null;
-  const fps = doc.fps;
+  const fps = videoFps(kind, doc.fps);
   const frames = Math.max(1, Math.round((anim?.duration ?? 1) * fps));
   const c = frameCanvas(doc);
   const ctx = c.getContext("2d", { willReadFrequently: true })!;

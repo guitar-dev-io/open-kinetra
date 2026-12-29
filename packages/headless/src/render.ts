@@ -3,7 +3,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createCanvas, GlobalFonts, loadImage, type SKRSContext2D } from "@napi-rs/canvas";
-import { evaluate, getAnimation, loadImages, renderDocument, setTextMeasurer, type AnimaDocument, type Ctx2D } from "@kinetra/core";
+import { evaluate, getAnimation, loadImages, renderDocument, setTextMeasurer, videoFps, type AnimaDocument, type Ctx2D } from "@kinetra/core";
 
 // Skia only sees system font dirs; add the user's own fonts (e.g. ~/.fonts/sf-pro) so text renders as designed.
 // loadFontsFromDir is not recursive, so walk subfolders too (following symlinks: ~/.fonts/x is often a link).
@@ -134,8 +134,9 @@ export interface VideoOptions {
 }
 
 /** Render every frame and pipe raw RGBA into ffmpeg. Format follows the output extension (.mp4, .webm, .gif, .mov). */
-export async function renderVideo(doc: AnimaDocument, out: string, opts: VideoOptions = {}): Promise<{ frames: number; path: string }> {
-  const fps = opts.fps ?? doc.fps;
+export async function renderVideo(doc: AnimaDocument, out: string, opts: VideoOptions = {}): Promise<{ frames: number; fps: number; path: string }> {
+  const ext = out.split(".").pop()!.toLowerCase();
+  const fps = videoFps(ext, opts.fps ?? doc.fps);
   const scale = opts.scale ?? 1;
   // Even dimensions keep yuv420p encoders happy.
   const w = Math.max(2, Math.round((doc.width * scale) / 2) * 2);
@@ -143,11 +144,13 @@ export async function renderVideo(doc: AnimaDocument, out: string, opts: VideoOp
   const dur = (opts.duration ?? (animDuration(doc, opts.animation) || 1)) * (opts.loops ?? 1);
   const frames = Math.max(1, Math.round(dur * fps));
   await prepare(doc);
-  const ext = out.split(".").pop()!.toLowerCase();
+  // Convert with the BT.709 matrix and tag the stream, otherwise players guess and brand colours shift.
+  // Keep in step with encoder_args in apps/desktop/src-tauri/src/main.rs.
+  const bt709 = ["-vf", "scale=out_color_matrix=bt709:out_range=tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"];
   const enc: Record<string, string[]> = {
-    mp4: ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-movflags", "+faststart"],
-    webm: ["-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-b:v", "0", "-crf", "30"],
-    mov: ["-c:v", "prores_ks", "-profile:v", "4", "-pix_fmt", "yuva444p10le"],
+    mp4: [...bt709, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-movflags", "+faststart"],
+    webm: [...bt709, "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-b:v", "0", "-crf", "30"],
+    mov: [...bt709, "-c:v", "prores_ks", "-profile:v", "4", "-pix_fmt", "yuva444p10le"],
     gif: ["-vf", "split[a][b];[a]palettegen=reserve_transparent=0[p];[b][p]paletteuse=dither=sierra2_4a"],
   };
   if (!enc[ext]) throw new Error(`Unsupported video format ".${ext}" (use .mp4, .webm, .mov or .gif)`);
@@ -170,5 +173,5 @@ export async function renderVideo(doc: AnimaDocument, out: string, opts: VideoOp
   }
   ff.stdin.end();
   await done;
-  return { frames, path: out };
+  return { frames, fps: +fps.toFixed(2), path: out };
 }

@@ -44,6 +44,8 @@ export class StateMachineRuntime {
   readonly sm: StateMachine;
   inputs = new Map<string, boolean | number>();
   private fired = new Set<string>();
+  /** Topmost node under the pointer, see `hover`. */
+  private hovered: string | null = null;
   current: Playing;
   previous: Playing | null = null;
   private mixTime = 0;
@@ -187,15 +189,35 @@ export class StateMachineRuntime {
   /** Feed a pointer event for a node (and its ancestors, so listeners on groups fire too). */
   pointer(event: SmListener["event"], nodeId: string | null): boolean {
     if (!nodeId) return false;
-    const chain = new Set<string>();
-    let cur: string | null = nodeId;
-    while (cur) {
-      chain.add(cur);
-      cur = this.doc.nodes[cur]?.parent ?? null;
-    }
+    return this.dispatch(event, this.chain(nodeId));
+  }
+
+  /**
+   * Report the topmost node under the pointer (null when it is over nothing). Fires leave and enter only for
+   * nodes whose hover state changed, so moving between two children of a group does not re-enter the group.
+   * Returns true when the node differs from the last call.
+   */
+  hover(nodeId: string | null): boolean {
+    if (nodeId === this.hovered) return false;
+    const before = this.chain(this.hovered);
+    const after = this.chain(nodeId);
+    this.hovered = nodeId;
+    this.dispatch("leave", new Set([...before].filter((id) => !after.has(id))));
+    this.dispatch("enter", new Set([...after].filter((id) => !before.has(id))));
+    return true;
+  }
+
+  /** A node and all its ancestors. */
+  private chain(nodeId: string | null): Set<string> {
+    const out = new Set<string>();
+    for (let cur = nodeId; cur; cur = this.doc.nodes[cur]?.parent ?? null) out.add(cur);
+    return out;
+  }
+
+  private dispatch(event: SmListener["event"], nodes: Set<string>): boolean {
     let hit = false;
     for (const l of this.sm.listeners) {
-      if (l.event !== event || !chain.has(l.nodeId)) continue;
+      if (l.event !== event || !nodes.has(l.nodeId)) continue;
       hit = true;
       const def = this.sm.inputs.find((i) => i.name === l.input);
       if (!def) continue;

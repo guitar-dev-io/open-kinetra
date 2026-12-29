@@ -73,7 +73,6 @@ export class AnimaPlayer extends HTMLElement {
   private raf = 0;
   private last = 0;
   private time = 0;
-  private hover: string | null = null;
   private view = { s: 1, x: 0, y: 0 };
   private visible = true;
   private dirty = true;
@@ -206,12 +205,7 @@ export class AnimaPlayer extends HTMLElement {
       return false;
     };
     if (kind === "move") {
-      if (hit !== this.hover) {
-        if (this.hover) this.machine.pointer("leave", this.hover);
-        if (hit) this.machine.pointer("enter", hit);
-        this.hover = hit;
-        this.dirty = true;
-      }
+      if (this.machine.hover(hit)) this.dirty = true;
       this.canvas.style.cursor = chainHit(hit) ? "pointer" : "";
       return;
     }
@@ -223,9 +217,7 @@ export class AnimaPlayer extends HTMLElement {
   }
 
   private leave() {
-    if (this.machine && this.hover) this.machine.pointer("leave", this.hover);
-    this.hover = null;
-    this.dirty = true;
+    if (this.machine?.hover(null)) this.dirty = true;
   }
 }
 

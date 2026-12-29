@@ -34,7 +34,7 @@ export interface ExportOptions {
 }
 
 /** Write the document in the format implied by the file extension. */
-export async function exportTo(doc: AnimaDocument, path: string, opts: ExportOptions = {}): Promise<{ path: string; format: ExportFormat; bytes?: number; frames?: number }> {
+export async function exportTo(doc: AnimaDocument, path: string, opts: ExportOptions = {}): Promise<{ path: string; format: ExportFormat; bytes?: number; frames?: number; fps?: number }> {
   const format = formatFromPath(path);
   mkdirSync(dirname(resolve(path)), { recursive: true });
   const write = (data: string | Buffer) => {
@@ -55,7 +55,7 @@ export async function exportTo(doc: AnimaDocument, path: string, opts: ExportOpt
       return write(await renderPng(doc, { time: opts.time, animation: opts.animation, scale: opts.scale }));
     default: {
       const r = await renderVideo(doc, path, { animation: opts.animation, fps: opts.fps, scale: opts.scale, loops: opts.loops });
-      return { path, format, frames: r.frames };
+      return { path, format, frames: r.frames, fps: r.fps };
     }
   }
 }
