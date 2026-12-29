@@ -1,14 +1,16 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="brand/readme-banner-dark.png">
-    <img src="brand/readme-banner-light.png" alt="RaveAnima: a keyframe diamond with anime eyes" width="100%">
-  </picture>
+  <img src="brand/kinetra-mark.svg" alt="" width="88">
 </p>
+<h1 align="center">Kinetra</h1>
+<p align="center"><b>Open Source. Infinite Motion.</b></p>
 
-# RaveAnima
+Open-source, AI-powered vector animation and Lottie design studio. People and AI agents use the same tools: every
+action in the window is a typed command that an agent can run over MCP or the CLI.
 
-Desktop editor for 2D vector design and keyframe animation, built so that people and AI agents use the same tools.
-An open-source, local-first alternative to Rive, with Lottie as a first-class export.
+![Kinetra with the owl example open](docs/screenshot.png)
+
+> Kinetra is a fork of [RaveAnima](https://github.com/vibecoderkz/raveanima) by Dias Zhumagaliyev, under the same MIT
+> License. The engine, renderer, file format, MCP server and CLI come from that project.
 
 - **Draw**: rectangles, ellipses, polygons, stars, pen paths with editable points, text, images, groups, solid and gradient fills, strokes, trim paths. SVG import turns files into native editable shapes.
 - **Animate**: timelines with loop / ping-pong, keyframes on any numeric or colour property, path morphing, easing presets and a cubic-bezier editor, auto-key in Animate mode, animation presets.
@@ -22,29 +24,29 @@ Documents are plain JSON (`.anima`), easy to diff, review and generate.
 
 - Node.js 22.12 or newer and npm.
 - `ffmpeg` on `PATH` for video and GIF export (CLI and desktop).
-- For the desktop app only: Rust (stable) and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. The bundle config targets Linux (`.deb`, `.AppImage`).
+- For the desktop app only: Rust (stable) and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. Each OS builds its own installers.
 
 ## Quick start
 
 ```bash
-git clone https://github.com/vibecoderkz/raveanima.git
-cd raveanima
+git clone https://github.com/guitar-dev-io/open-kinetra.git
+cd open-kinetra
 npm install
 npm test                       # core tests
 npm run build                  # tests + typecheck + player, CLI and desktop web bundles (no Rust needed)
 npm run desktop                # Tauri dev window (needs Rust)
-npm run desktop:build          # .deb and .AppImage
+npm run desktop:build          # installers for the OS you run it on
 ```
 
 ## CLI
 
 ```bash
-npx raveanima new hello.anima --width 1080 --height 1080
-npx raveanima run hello.anima node.add '{"type":"rect","props":{"width":200,"height":200,"fill":"#FF3B2E"}}'
-npx raveanima export hello.anima hello.png
-npx raveanima export hello.anima hello.json     # Lottie
-npx raveanima commands                          # every command with its description
-npx raveanima --help
+npx kinetra new hello.anima --width 1080 --height 1080
+npx kinetra run hello.anima node.add '{"type":"rect","props":{"width":200,"height":200,"fill":"#FF3B2E"}}'
+npx kinetra export hello.anima hello.png
+npx kinetra export hello.anima hello.json     # Lottie
+npx kinetra commands                          # every command with its description
+npx kinetra --help
 ```
 
 Commands: `new | inspect | run | batch | export | sheet | commands | guide | mcp`. The CLI bundle is committed at
@@ -54,10 +56,10 @@ Commands: `new | inspect | run | batch | export | sheet | commands | guide | mcp
 
 ```bash
 # Drive the open window (you watch every step, Ctrl+Z undoes it)
-claude mcp add raveanima -- node /path/to/raveanima/packages/headless/dist/anima.js mcp --live
+claude mcp add kinetra -- node /path/to/open-kinetra/packages/headless/dist/anima.js mcp --live
 
 # No window: in-memory document, render previews as images
-claude mcp add raveanima-headless -- node /path/to/raveanima/packages/headless/dist/anima.js mcp
+claude mcp add kinetra-headless -- node /path/to/open-kinetra/packages/headless/dist/anima.js mcp
 ```
 
 MCP tools: `anima_guide`, `command_list`, `command_run`, `command_batch`, `doc_inspect`, `doc_open`, `doc_import`,
@@ -68,8 +70,8 @@ The live bridge listens on `127.0.0.1:47900` only, needs the bearer token the ap
 
 ## Web player
 
-`raveanima export file.anima page.html` writes one self-contained page with the player inside. To embed it yourself,
-build the player (`npm run build -w @raveanima/player`) and load `packages/player/dist/anima-player.iife.js`:
+`kinetra export file.anima page.html` writes one self-contained page with the player inside. To embed it yourself,
+build the player (`npm run build -w @kinetra/player`) and load `packages/player/dist/anima-player.iife.js`:
 
 ```html
 <script src="anima-player.iife.js"></script>
@@ -92,15 +94,15 @@ npx tsx examples/owl-interactive.ts   # adds hover and click states
 | Path | What |
 | --- | --- |
 | `packages/core` | Document model, command registry with undo, animation evaluation, state machines, renderer (Canvas2D API), SVG import, SVG and Lottie export. Pure TypeScript, no DOM needed. |
-| `packages/headless` | Skia rendering (`@napi-rs/canvas`), ffmpeg video, the `raveanima` CLI and the MCP server. |
+| `packages/headless` | Skia rendering (`@napi-rs/canvas`), ffmpeg video, the `kinetra` CLI and the MCP server. |
 | `packages/player` | `<anima-player>` web component for any web page. |
 | `apps/desktop` | Tauri 2 app: React UI in the webview, Rust shell for files, video export and the agent bridge. |
 | `replica/` | Clean-room recon of Rive (public docs and the MIT runtime only) and the feature matrix. |
 
 ## Names kept for compatibility
 
-The project was called Anima during development. These identifiers keep that name so existing files, scripts and
-agent setups keep working: the `anima` CLI command (an alias of `raveanima`), the `.anima` file extension and its
+The engine was called Anima during development. These identifiers keep that name so existing files, scripts and
+agent setups keep working: the `anima` CLI command (and `raveanima`, both aliases of `kinetra`), the `.anima` file extension and its
 `"format": "anima"` field, MCP tool names such as `anima_guide`, the `<anima-player>` element, the bundle path
 `packages/headless/dist/anima.js`, and the bridge token path above.
 
@@ -114,9 +116,14 @@ UI falls back to the system sans-serif.
 
 ## Clean room
 
-RaveAnima is an independent implementation. Rive was studied only through its public documentation and its
+The engine is an independent implementation. Rive was studied only through its public documentation and its
 MIT-licensed runtime sources; no Rive editor binary, code, assets or file was used. Rive is a trademark of its owner,
 and this project is not affiliated with it.
+
+## Interface
+
+The design tokens for both themes live in `apps/desktop/src/styles/tokens.css`. What the redesign covers and what is
+still missing: [docs/UI.md](docs/UI.md).
 
 ## License
 
@@ -124,4 +131,4 @@ and this project is not affiliated with it.
 
 ---
 
-Developed by Dias Zhumagaliyev: https://dias.now · hello@dias.now
+Based on RaveAnima by Dias Zhumagaliyev: https://dias.now · hello@dias.now
