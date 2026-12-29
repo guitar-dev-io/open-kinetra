@@ -89,7 +89,7 @@ function Properties() {
   const node = doc.nodes[id]!;
   const N = (label: string, prop: string, o: Partial<React.ComponentProps<typeof NumField>> = {}) => <NumField key={prop} label={label} nodeId={id} prop={prop} {...o} />;
   const pct = { factor: 100, unit: "%", step: 0.01 };
-  const paintable = node.type !== "group" && node.type !== "image";
+  const paintable = node.type !== "group" && node.type !== "instance" && node.type !== "image";
   const sized = node.type === "rect" || node.type === "ellipse" || node.type === "image";
   const shape = node.type === "rect" || node.type === "ellipse" || node.type === "polygon" || node.type === "star";
   const opacity = Number(currentValue(id, "opacity") ?? node.opacity);
@@ -186,6 +186,15 @@ function Properties() {
           <button type="button" className={`btn wide ${node.clip ? "on" : ""}`} aria-pressed={node.clip} {...tip("The bottom layer becomes a mask for the rest")} onClick={() => run("node.update", { id, props: { clip: !node.clip } })}>
             Clip to bottom layer
           </button>
+        </Section>
+      )}
+      {node.type === "instance" && <InstanceSection node={node} />}
+      {node.type === "group" && node.component && (
+        <Section id="component" title="Component">
+          <button type="button" className="btn wide" onClick={() => run("component.place", { component: id })}>
+            <Icon name="component" size={15} /> Place instance
+          </button>
+          <p className="hint">Edit this main and every instance follows.</p>
         </Section>
       )}
       {paintable && (
@@ -402,6 +411,63 @@ function TextSection({ node }: { node: Extract<AnimaNode, { type: "text" }> }) {
           </button>
         ))}
       </div>
+    </Section>
+  );
+}
+
+/** Timing of an instance and the text and colours it changes from its main. */
+function InstanceSection({ node }: { node: Extract<AnimaNode, { type: "instance" }> }) {
+  const doc = editor.doc;
+  const id = node.id;
+  const main = doc.nodes[node.source];
+  const fields: { layer: AnimaNode; prop: "text" | "fill.color" | "stroke.paint.color"; value: string }[] = [];
+  const visit = (nid: string) => {
+    const n = doc.nodes[nid];
+    if (!n) return;
+    if (n.type === "text") fields.push({ layer: n, prop: "text", value: n.text });
+    if (n.type !== "group" && n.fill.type === "solid") fields.push({ layer: n, prop: "fill.color", value: n.fill.color });
+    if (n.type !== "group" && n.stroke?.paint.type === "solid") fields.push({ layer: n, prop: "stroke.paint.color", value: n.stroke.paint.color });
+    if (n.type === "group") n.children.forEach(visit);
+  };
+  if (main?.type === "group") main.children.forEach(visit);
+  const set = (nodeId: string, prop: string, value: string | null, key?: string) => run("component.override", { id, nodeId, prop, value }, key);
+  return (
+    <Section id="instance" title="Instance">
+      <div className="row">
+        <button type="button" className="btn" onClick={() => run("select.set", { ids: [node.source] })}>
+          <Icon name="component" size={15} /> <span className="ellipsis">{main?.name}</span>
+        </button>
+        <button type="button" className="btn" onClick={() => run("component.detach", { id })}>Detach</button>
+      </div>
+      <Prop label="Timing">
+        <NumField label="Delay" nodeId={id} prop="delay" unit="s" step={0.05} title="Delay in seconds" keyable={false} />
+        <NumField label="Speed" nodeId={id} prop="speed" unit="%" factor={100} step={0.05} min={0.05} title="Speed" keyable={false} />
+      </Prop>
+      <Prop label="Plays">
+        <select className="sel" aria-label="Animation this instance plays" value={node.animation ?? ""} onChange={(e) => run("node.update", { id, props: { animation: e.target.value || null } })}>
+          <option value="">Same as document</option>
+          {doc.animations.map((a) => (
+            <option key={a.id} value={a.id}>{a.name}</option>
+          ))}
+        </select>
+      </Prop>
+      {fields.slice(0, 24).map(({ layer, prop, value }) => {
+        const own = node.overrides[layer.id]?.[prop];
+        const now = String(own ?? value);
+        return (
+          <div key={`${layer.id}${prop}`} className="override">
+            <span className="ellipsis" title={layer.name}>{layer.name}{prop === "stroke.paint.color" ? " stroke" : ""}</span>
+            {prop === "text" ? (
+              <div className="field">
+                <CommitInput label={`Text of ${layer.name}`} value={now} onCommit={(v) => v !== now && set(layer.id, prop, v)} />
+              </div>
+            ) : (
+              <ColorField value={now} onChange={(c, k) => set(layer.id, prop, c, k && `${k}-${id}-${layer.id}`)} />
+            )}
+            {own === undefined ? <i className="slot" /> : <IconButton icon="undo" size={13} label="Use the main's value" onClick={() => set(layer.id, prop, null)} />}
+          </div>
+        );
+      })}
     </Section>
   );
 }

@@ -89,6 +89,10 @@ export const NodePatch = z.strictObject({
   letterSpacing: Num.optional(),
   align: z.enum(["left", "center", "right"]).optional(),
   src: z.string().optional(),
+  source: z.string().min(1).optional(),
+  animation: z.string().min(1).nullable().optional(),
+  delay: Num.optional(),
+  speed: Num.positive().optional(),
 });
 export type NodePatchInput = z.input<typeof NodePatch>;
 

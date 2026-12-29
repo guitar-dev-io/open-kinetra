@@ -80,6 +80,25 @@ export interface GroupNode extends NodeBase {
   children: string[]; // bottom -> top
   /** When true the bottom child is a mask: it is not drawn and clips the other children. */
   clip: boolean;
+  /** A main component: `instance` nodes can draw its children again. */
+  component: boolean;
+}
+
+/** Another copy of a component's children, with its own transform, timing and overrides. */
+export interface InstanceNode extends NodeBase {
+  type: "instance";
+  /** Id of the main component (a group with component: true). */
+  source: string;
+  /** Animation this instance plays, or null to follow whatever is playing. */
+  animation: string | null;
+  /** Seconds the motion inside starts later; loops wrap around, so it staggers copies. */
+  delay: number;
+  speed: number;
+  /** Fixed values per layer of the main: { "n3": { "fill.color": "#fff" } }. */
+  overrides: Record<string, Record<string, unknown>>;
+  /** Only on documents prepared for drawing (resolveInstances), never saved. */
+  children?: string[];
+  clip?: boolean;
 }
 
 /** Geometry of primitive shapes is centred on the local origin. */
@@ -144,7 +163,7 @@ export interface ImageNode extends NodeBase {
 }
 
 export type ShapeNode = RectNode | EllipseNode | PolygonNode | StarNode | PathNode;
-export type AnimaNode = GroupNode | ShapeNode | TextNode | ImageNode;
+export type AnimaNode = GroupNode | InstanceNode | ShapeNode | TextNode | ImageNode;
 export type NodeType = AnimaNode["type"];
 
 export type EasePreset =

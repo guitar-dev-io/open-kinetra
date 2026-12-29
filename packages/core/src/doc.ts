@@ -1,3 +1,5 @@
+import { evaluate } from "./animation.js";
+import { assertNoCycle, detachInstance } from "./instances.js";
 import type { AnimaDocument, AnimaNode, Animation, GroupNode, NodeType, Paint, Stroke, Transform } from "./types.js";
 
 export function createDocument(opts: Partial<Pick<AnimaDocument, "name" | "width" | "height" | "background" | "fps">> = {}): AnimaDocument {
@@ -39,7 +41,8 @@ const TRIM = { trimStart: 0, trimEnd: 1, trimOffset: 0 };
 
 /** Type-specific fields with their defaults. Also used to migrate older documents. */
 export const TYPE_DEFAULTS: Record<NodeType, Record<string, unknown>> = {
-  group: { children: [], clip: false },
+  group: { children: [], clip: false, component: false },
+  instance: { source: "", animation: null, delay: 0, speed: 1, overrides: {} },
   rect: { width: 200, height: 200, cornerRadius: 0, ...TRIM },
   ellipse: { width: 200, height: 200, ...TRIM },
   polygon: { radius: 100, sides: 6, ...TRIM },
@@ -61,7 +64,7 @@ export function makeNode(doc: AnimaDocument, type: NodeType, props: Record<strin
     parent: null,
     ...BASE_DEFAULTS,
     transform: defaultTransform(transform),
-    fill: type === "group" || type === "path" || type === "image" ? ({ type: "none" } as Paint) : type === "text" ? solid("#0a0a0b") : solid("#FF3B2E"),
+    fill: type === "group" || type === "instance" || type === "path" || type === "image" ? ({ type: "none" } as Paint) : type === "text" ? solid("#0a0a0b") : solid("#FF3B2E"),
     stroke: type === "path" ? defaultStroke() : null,
   };
   return { ...base, type, ...structuredClone(TYPE_DEFAULTS[type]), ...rest, id } as AnimaNode;
@@ -98,21 +101,32 @@ export function insertNode(doc: AnimaDocument, node: AnimaNode, parent: string |
   doc.nodes[node.id] = node;
   const list = siblingsOf(doc, node);
   list.splice(index ?? list.length, 0, node.id);
+  if (parent !== null) assertNoCycle(doc, node.id);
+}
+
+/** Turn instances of these mains into ordinary groups, so removing a main never changes the picture. */
+export function detachInstancesOf(doc: AnimaDocument, mains: Set<string>, skip = new Set<string>()): string[] {
+  const ids = Object.values(doc.nodes).flatMap((n) => (n.type === "instance" && mains.has(n.source) && !skip.has(n.id) ? [n.id] : []));
+  for (const id of ids) detachInstance(doc, id, (d, t, a) => evaluate(d, t, a.id));
+  return ids;
 }
 
 /** Removes a node, its subtree and every animation track that targets them. */
 export function removeNode(doc: AnimaDocument, id: string): void {
   const node = getNode(doc, id);
-  const list = siblingsOf(doc, node);
-  list.splice(list.indexOf(id), 1);
   const gone = new Set<string>();
   const walk = (nid: string) => {
     gone.add(nid);
     const n = doc.nodes[nid];
     if (n?.type === "group") n.children.forEach(walk);
-    delete doc.nodes[nid];
   };
   walk(id);
+  const list = siblingsOf(doc, node);
+  list.splice(list.indexOf(id), 1);
+  // Instances inside the subtree go with it; the others keep their look as groups.
+  detachInstancesOf(doc, gone, gone);
+  for (const g of gone) delete doc.nodes[g];
+  for (const n of Object.values(doc.nodes)) if (n.type === "instance") for (const g of gone) delete n.overrides[g];
   for (const a of doc.animations) a.tracks = a.tracks.filter((t) => !gone.has(t.nodeId));
   for (const sm of doc.stateMachines ?? []) sm.listeners = sm.listeners.filter((l) => !gone.has(l.nodeId));
 }

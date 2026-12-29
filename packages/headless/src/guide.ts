@@ -30,6 +30,12 @@ pulse, heartbeat, float, wiggle, shake, spin, blink, draw (trim), fadeOut, popOu
 ease (curve to the NEXT key): linear, hold, easeIn, easeOut, easeInOut, backIn, backOut, backInOut, {"cubic":[x1,y1,x2,y2]}.
 Values not keyed stay at the rest pose. node.update edits the rest pose.
 
+## Components
+component.create {ids} makes a reusable main; component.place {component, x, y, delay, speed, animation} adds a linked copy
+(delay staggers the motion inside); component.override {id, nodeId, prop, value} changes text or colour in one copy;
+component.list shows layer ids; component.detach / component.release turn them back into groups.
+Animate the layers inside the main: every instance follows.
+
 ## Workflow
 1. doc.new {width,height,background} (or doc_open)
 2. command_batch with node.add steps (each returns {id}); ids are short: n1, n2...

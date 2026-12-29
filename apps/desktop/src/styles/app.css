@@ -173,6 +173,8 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 12p
 .layer .lname { flex: 1; min-width: 0; margin-left: 2px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .layer input.lname { height: 22px; padding: 0 5px; border: 1px solid var(--accent); border-radius: 4px; background: var(--bg); outline: none; user-select: text; -webkit-user-select: text; }
 .layer .ib { width: 22px; height: 22px; }
+.layer .tag { display: grid; color: var(--accent); }
+.layer .tag.inst { color: var(--text-2); }
 .layer.hidden .lname, .layer.hidden .thumb { opacity: 0.4; }
 .layer.drop-in { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .layer.drop-above { box-shadow: inset 0 2px 0 var(--accent); }
@@ -190,6 +192,7 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 12p
 .asset { padding: 4px; border: 1px solid var(--border); border-radius: var(--r-s); background: var(--bg); text-align: center; font-size: 11px; color: var(--text-2); overflow: hidden; }
 .asset:hover { border-color: var(--accent); color: var(--text); }
 .asset img { display: block; width: 100%; height: 60px; object-fit: contain; }
+.asset .thumb { margin: 0 auto; border: 0; }
 .asset span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 4px; }
 .palette { display: flex; flex-wrap: wrap; gap: 6px; }
 .palette .swatch { width: 24px; height: 24px; }
@@ -208,6 +211,7 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 12p
 .row.prop > output { flex: 0 0 40px; text-align: right; font-variant-numeric: tabular-nums; }
 .row.prop > input[type="range"] + .field { flex: 0 0 72px; }
 .slot { flex: 0 0 22px; }
+.override { display: grid; grid-template-columns: 70px minmax(0, 1fr) 22px; align-items: center; gap: var(--s2); color: var(--text-2); }
 .chips { display: flex; flex-wrap: wrap; gap: var(--s1); }
 .align { justify-content: space-between; }
 .attrib { padding: var(--s3); color: var(--text-3); font-size: 11px; line-height: 1.6; user-select: text; -webkit-user-select: text; }

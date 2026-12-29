@@ -15,10 +15,13 @@ export * from "./svg-import.js";
 export * from "./statemachine.js";
 export * from "./commands-sm.js";
 export * from "./embed.js";
+export * from "./instances.js";
+export * from "./commands-component.js";
 export * from "./video.js";
 
 import { coreCommands } from "./commands.js";
 import { editCommands } from "./commands-edit.js";
+import { componentCommands } from "./commands-component.js";
 import { smCommands } from "./commands-sm.js";
 import { Editor } from "./editor.js";
 import type { AnimaDocument } from "./types.js";
@@ -32,5 +35,5 @@ export const ATTRIBUTION = "Based on RaveAnima by Dias Zhumagaliyev: https://dia
 
 /** An editor with every built-in command registered. */
 export function createEditor(doc?: AnimaDocument): Editor {
-  return new Editor([...coreCommands, ...editCommands, ...smCommands], doc);
+  return new Editor([...coreCommands, ...editCommands, ...componentCommands, ...smCommands], doc);
 }

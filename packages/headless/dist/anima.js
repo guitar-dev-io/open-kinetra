@@ -7293,134 +7293,6 @@ function isEase(v) {
   return typeof v === "object" && v !== null && Array.isArray(v.cubic) && v.cubic.length === 4 && v.cubic.every((n) => typeof n === "number");
 }
 
-// ../core/src/doc.ts
-function createDocument(opts = {}) {
-  return {
-    format: "anima",
-    version: 1,
-    name: opts.name ?? "Untitled",
-    width: opts.width ?? 1080,
-    height: opts.height ?? 1080,
-    background: opts.background ?? "#ffffff",
-    fps: opts.fps ?? 60,
-    seq: 0,
-    nodes: {},
-    root: [],
-    animations: [],
-    activeAnimation: null,
-    stateMachines: []
-  };
-}
-function defaultTransform(t = {}) {
-  return { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, originX: 0, originY: 0, ...t };
-}
-function solid(color) {
-  return { type: "solid", color };
-}
-function defaultStroke(s = {}) {
-  return { paint: solid("#0a0a0b"), width: 2, join: "round", cap: "round", ...s };
-}
-function nextId(doc, prefix) {
-  doc.seq += 1;
-  return `${prefix}${doc.seq}`;
-}
-var TRIM = { trimStart: 0, trimEnd: 1, trimOffset: 0 };
-var TYPE_DEFAULTS = {
-  group: { children: [], clip: false },
-  rect: { width: 200, height: 200, cornerRadius: 0, ...TRIM },
-  ellipse: { width: 200, height: 200, ...TRIM },
-  polygon: { radius: 100, sides: 6, ...TRIM },
-  star: { radius: 100, innerRadius: 50, points: 5, ...TRIM },
-  path: { points: [], closed: true, subpaths: [], fillRule: "nonzero", ...TRIM },
-  text: { text: "Text", fontFamily: "SF Pro Display", fontSize: 64, fontWeight: 600, lineHeight: 1.2, letterSpacing: 0, align: "center" },
-  image: { src: "", width: 400, height: 300 }
-};
-var BASE_DEFAULTS = { visible: true, locked: false, opacity: 1, blur: 0, shadow: null };
-function makeNode(doc, type, props = {}) {
-  const id = nextId(doc, "n");
-  const { transform: transform2, ...rest } = props;
-  const base = {
-    id,
-    name: `${type[0].toUpperCase()}${type.slice(1)} ${doc.seq}`,
-    parent: null,
-    ...BASE_DEFAULTS,
-    transform: defaultTransform(transform2),
-    fill: type === "group" || type === "path" || type === "image" ? { type: "none" } : type === "text" ? solid("#0a0a0b") : solid("#FF3B2E"),
-    stroke: type === "path" ? defaultStroke() : null
-  };
-  return { ...base, type, ...structuredClone(TYPE_DEFAULTS[type]), ...rest, id };
-}
-function migrateDocument(doc) {
-  doc.stateMachines ??= [];
-  for (const n of Object.values(doc.nodes)) {
-    const rec = n;
-    for (const [k, v] of Object.entries({ ...BASE_DEFAULTS, ...TYPE_DEFAULTS[n.type] })) if (!(k in rec)) rec[k] = structuredClone(v);
-  }
-  return doc;
-}
-function getNode(doc, id) {
-  const n = doc.nodes[id];
-  if (!n) throw new Error(`Node "${id}" not found`);
-  return n;
-}
-function siblingsOf(doc, node2) {
-  if (node2.parent === null) return doc.root;
-  return getNode(doc, node2.parent).children;
-}
-function insertNode(doc, node2, parent = null, index) {
-  if (parent !== null) {
-    const p = getNode(doc, parent);
-    if (p.type !== "group") throw new Error(`Parent "${parent}" is a ${p.type}, only groups can hold children`);
-  }
-  node2.parent = parent;
-  doc.nodes[node2.id] = node2;
-  const list = siblingsOf(doc, node2);
-  list.splice(index ?? list.length, 0, node2.id);
-}
-function removeNode(doc, id) {
-  const node2 = getNode(doc, id);
-  const list = siblingsOf(doc, node2);
-  list.splice(list.indexOf(id), 1);
-  const gone = /* @__PURE__ */ new Set();
-  const walk2 = (nid) => {
-    gone.add(nid);
-    const n = doc.nodes[nid];
-    if (n?.type === "group") n.children.forEach(walk2);
-    delete doc.nodes[nid];
-  };
-  walk2(id);
-  for (const a of doc.animations) a.tracks = a.tracks.filter((t) => !gone.has(t.nodeId));
-  for (const sm of doc.stateMachines ?? []) sm.listeners = sm.listeners.filter((l) => !gone.has(l.nodeId));
-}
-function isAncestor(doc, ancestor, id) {
-  let cur = doc.nodes[id]?.parent ?? null;
-  while (cur !== null) {
-    if (cur === ancestor) return true;
-    cur = doc.nodes[cur]?.parent ?? null;
-  }
-  return false;
-}
-function walkNodes(doc, fn) {
-  const visit2 = (ids, depth) => {
-    for (const id of ids) {
-      const n = doc.nodes[id];
-      if (!n) continue;
-      fn(n, depth);
-      if (n.type === "group") visit2(n.children, depth + 1);
-    }
-  };
-  visit2(doc.root, 0);
-}
-function getAnimation(doc, id) {
-  const aid = id ?? doc.activeAnimation;
-  const a = doc.animations.find((x) => x.id === aid || x.name === aid);
-  if (!a) throw new Error(aid ? `Animation "${aid}" not found` : "Document has no active animation, run anim.new first");
-  return a;
-}
-function clone(v) {
-  return structuredClone(v);
-}
-
 // ../core/src/props.ts
 function getProp(obj, path) {
   let cur = obj;
@@ -7488,6 +7360,174 @@ function interpolate(a, b, t) {
   return t >= 1 ? b : a;
 }
 
+// ../core/src/instances.ts
+function childrenOf(node2) {
+  return node2.type === "group" ? node2.children : node2.type === "instance" ? node2.children ?? [] : [];
+}
+var hasOwnTiming = (n) => n.animation !== null || n.delay !== 0 || n.speed !== 1;
+function resolveInstances(doc, clock = null, origins, only) {
+  const todo = Object.values(doc.nodes).filter((n) => n.type === "instance" && !n.children && (!only || n.id === only));
+  if (!todo.length) return doc;
+  const out = { ...doc, nodes: { ...doc.nodes } };
+  const fresh = (n) => {
+    if (!n) return void 0;
+    const c = clone(n);
+    if (c.type === "instance") delete c.children;
+    return c;
+  };
+  const expand = (inst, scope, stack) => {
+    inst.children = [];
+    const main3 = scope.look(inst.source);
+    if (main3?.type !== "group" || stack.includes(inst.source)) return;
+    inst.clip = main3.clip;
+    const inner = scopeFor(inst, scope);
+    const add = (srcId, parent) => {
+      const n = inner.look(srcId);
+      if (!n) return null;
+      const kids = n.type === "group" ? n.children : [];
+      n.id = `${inst.id}_${srcId}`;
+      n.parent = parent;
+      const fixed = Object.entries(inst.overrides[srcId] ?? {});
+      for (const [prop2, value] of fixed) {
+        try {
+          setProp(n, prop2, clone(value));
+        } catch {
+        }
+      }
+      out.nodes[n.id] = n;
+      origins?.set(n.id, { source: srcId, timed: inner.timed, fixed: fixed.map(([p]) => p) });
+      if (n.type === "group") n.children = kids.map((k) => add(k, n.id)).filter((k) => !!k);
+      else if (n.type === "instance") expand(n, inner, [...stack, inst.source]);
+      return n.id;
+    };
+    inst.children = main3.children.map((k) => add(k, inst.id)).filter((k) => !!k);
+  };
+  const root = { look: (id) => fresh(doc.nodes[id]), clock, timed: false };
+  for (const n of todo) {
+    const inst = fresh(n);
+    out.nodes[inst.id] = inst;
+    expand(inst, root, []);
+  }
+  return out;
+}
+function scopeFor(inst, scope) {
+  if (!hasOwnTiming(inst)) return scope;
+  const c = scope.clock;
+  if (!c) return { ...scope, timed: true };
+  const own2 = inst.animation !== null ? c.rest.animations.find((a) => a.id === inst.animation) ?? null : null;
+  const anim = own2 ?? c.anim;
+  const time3 = ((own2 ? c.wall ?? c.time : c.time) - inst.delay) * inst.speed;
+  const lt = anim ? localTime(anim, time3) : 0;
+  return {
+    timed: true,
+    clock: { rest: c.rest, anim, time: time3 },
+    look: (id) => {
+      const src = c.rest.nodes[id];
+      if (!src) return void 0;
+      const n = clone(src);
+      if (n.type === "instance") delete n.children;
+      for (const t of anim?.tracks ?? []) {
+        if (t.nodeId !== id) continue;
+        const v = sampleTrack(t.keys, lt);
+        if (v === void 0) continue;
+        try {
+          setProp(n, t.prop, clone(v));
+        } catch {
+        }
+      }
+      return n;
+    }
+  };
+}
+var same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+function bake(values, fps) {
+  const keep = values.map((v, i) => {
+    if (i === 0 || i === values.length - 1) return true;
+    const a = values[i - 1], b = values[i + 1];
+    if (typeof v === "number" && typeof a === "number" && typeof b === "number") return Math.abs(v - (a + b) / 2) > 1e-6;
+    return !(same(a, v) && same(v, b));
+  });
+  return values.flatMap((value, i) => keep[i] ? [{ time: +(i / fps).toFixed(4), value, ease: typeof value === "boolean" ? "hold" : "linear" }] : []);
+}
+function asGroup(n) {
+  const { source: _s, animation: _a3, delay: _d, speed: _sp, overrides: _o, children, clip, ...base } = n;
+  return { ...base, type: "group", children: children ?? [], clip: clip ?? false, component: false };
+}
+function flattenInstances(doc, anims, pose, only) {
+  const origins = /* @__PURE__ */ new Map();
+  const resolved = resolveInstances(doc, null, origins, only);
+  if (resolved === doc) return doc;
+  const out = clone(resolved);
+  for (const n of Object.values(out.nodes)) if (n.type === "instance" && n.children) out.nodes[n.id] = asGroup(n);
+  for (const { id: animId } of anims) {
+    const anim = out.animations.find((a) => a.id === animId);
+    const src = doc.animations.find((a) => a.id === animId);
+    const added = [];
+    const timed = [];
+    for (const [nodeId, o] of origins) {
+      if (!o.timed) {
+        for (const t of src.tracks) if (t.nodeId === o.source && !o.fixed.includes(t.prop)) added.push({ ...clone(t), nodeId });
+        continue;
+      }
+      const props = new Set(doc.animations.flatMap((a) => a.tracks.filter((t) => t.nodeId === o.source).map((t) => t.prop)));
+      for (const prop2 of props) if (!o.fixed.includes(prop2)) timed.push({ nodeId, prop: prop2, values: [] });
+    }
+    if (timed.length) {
+      const frames = Math.max(1, Math.round(src.duration * doc.fps));
+      for (let f = 0; f <= frames; f++) {
+        const t = f === frames && src.loop === "loop" ? src.duration - 1e-6 : f / doc.fps;
+        const p = pose(t, src);
+        for (const x of timed) x.values.push(getProp(p.nodes[x.nodeId], x.prop));
+      }
+      for (const { nodeId, prop: prop2, values } of timed) {
+        if (values.some((v) => v === void 0)) continue;
+        if (values.every((v) => same(v, values[0]))) {
+          if (!same(values[0], getProp(out.nodes[nodeId], prop2))) setProp(out.nodes[nodeId], prop2, clone(values[0]));
+        } else added.push({ nodeId, prop: prop2, keys: bake(values, doc.fps) });
+      }
+    }
+    anim.tracks.push(...added);
+  }
+  return out;
+}
+function detachInstance(doc, id, pose) {
+  const flat = flattenInstances(doc, doc.animations, (t, a) => pose(doc, t, a), id);
+  const prefix = `${id}_`;
+  const map2 = /* @__PURE__ */ new Map();
+  for (const k of Object.keys(flat.nodes)) if (k.startsWith(prefix)) map2.set(k, nextId(doc, "n"));
+  const to = (k) => map2.get(k) ?? k;
+  for (const k of [id, ...map2.keys()]) {
+    const n = flat.nodes[k];
+    n.id = to(k);
+    if (n.parent) n.parent = to(n.parent);
+    if (n.type === "group") n.children = n.children.map(to);
+    doc.nodes[n.id] = n;
+  }
+  flat.animations.forEach((a, i) => {
+    doc.animations[i].tracks.push(...a.tracks.filter((t) => map2.has(t.nodeId)).map((t) => ({ ...t, nodeId: to(t.nodeId) })));
+  });
+}
+function instancesOf(doc, mainId) {
+  return Object.values(doc.nodes).flatMap((n) => n.type === "instance" && n.source === mainId ? [n.id] : []);
+}
+function mainsUsedBy(doc, id, seen = /* @__PURE__ */ new Set()) {
+  const n = doc.nodes[id];
+  if (n?.type === "group") for (const c of n.children) mainsUsedBy(doc, c, seen);
+  else if (n?.type === "instance" && !seen.has(n.source)) {
+    seen.add(n.source);
+    mainsUsedBy(doc, n.source, seen);
+  }
+  return seen;
+}
+function assertNoCycle(doc, id) {
+  let used = null;
+  for (let p = doc.nodes[id]?.parent ?? null; p; p = doc.nodes[p]?.parent ?? null) {
+    used ??= mainsUsedBy(doc, id);
+    if (!used.size) return;
+    if (used.has(p)) throw new Error(`"${doc.nodes[p].name}" (${p}) cannot contain an instance of itself. Place the instance outside that component`);
+  }
+}
+
 // ../core/src/animation.ts
 function localTime(anim, t) {
   const d = anim.duration;
@@ -7515,11 +7555,11 @@ function sampleTrack(keys, t) {
 }
 function evaluate(doc, t, animId) {
   const out = clone(doc);
-  if (doc.animations.length === 0 || animId === void 0 && !doc.activeAnimation) return out;
+  if (doc.animations.length === 0 || animId === void 0 && !doc.activeAnimation) return resolveInstances(out, { rest: doc, anim: null, time: t });
   const anim = getAnimation(doc, animId);
   const lt = localTime(anim, t);
   for (const track of anim.tracks) applyTrack(out, track, lt);
-  return out;
+  return resolveInstances(out, { rest: doc, anim, time: anim.loop === "pingpong" ? t : lt });
 }
 function applyTrack(doc, track, t) {
   const node2 = doc.nodes[track.nodeId];
@@ -7538,6 +7578,143 @@ function upsertKey(track, key) {
     track.keys.push(key);
     track.keys.sort((a, b) => a.time - b.time);
   }
+}
+
+// ../core/src/doc.ts
+function createDocument(opts = {}) {
+  return {
+    format: "anima",
+    version: 1,
+    name: opts.name ?? "Untitled",
+    width: opts.width ?? 1080,
+    height: opts.height ?? 1080,
+    background: opts.background ?? "#ffffff",
+    fps: opts.fps ?? 60,
+    seq: 0,
+    nodes: {},
+    root: [],
+    animations: [],
+    activeAnimation: null,
+    stateMachines: []
+  };
+}
+function defaultTransform(t = {}) {
+  return { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, originX: 0, originY: 0, ...t };
+}
+function solid(color) {
+  return { type: "solid", color };
+}
+function defaultStroke(s = {}) {
+  return { paint: solid("#0a0a0b"), width: 2, join: "round", cap: "round", ...s };
+}
+function nextId(doc, prefix) {
+  doc.seq += 1;
+  return `${prefix}${doc.seq}`;
+}
+var TRIM = { trimStart: 0, trimEnd: 1, trimOffset: 0 };
+var TYPE_DEFAULTS = {
+  group: { children: [], clip: false, component: false },
+  instance: { source: "", animation: null, delay: 0, speed: 1, overrides: {} },
+  rect: { width: 200, height: 200, cornerRadius: 0, ...TRIM },
+  ellipse: { width: 200, height: 200, ...TRIM },
+  polygon: { radius: 100, sides: 6, ...TRIM },
+  star: { radius: 100, innerRadius: 50, points: 5, ...TRIM },
+  path: { points: [], closed: true, subpaths: [], fillRule: "nonzero", ...TRIM },
+  text: { text: "Text", fontFamily: "SF Pro Display", fontSize: 64, fontWeight: 600, lineHeight: 1.2, letterSpacing: 0, align: "center" },
+  image: { src: "", width: 400, height: 300 }
+};
+var BASE_DEFAULTS = { visible: true, locked: false, opacity: 1, blur: 0, shadow: null };
+function makeNode(doc, type, props = {}) {
+  const id = nextId(doc, "n");
+  const { transform: transform2, ...rest } = props;
+  const base = {
+    id,
+    name: `${type[0].toUpperCase()}${type.slice(1)} ${doc.seq}`,
+    parent: null,
+    ...BASE_DEFAULTS,
+    transform: defaultTransform(transform2),
+    fill: type === "group" || type === "instance" || type === "path" || type === "image" ? { type: "none" } : type === "text" ? solid("#0a0a0b") : solid("#FF3B2E"),
+    stroke: type === "path" ? defaultStroke() : null
+  };
+  return { ...base, type, ...structuredClone(TYPE_DEFAULTS[type]), ...rest, id };
+}
+function migrateDocument(doc) {
+  doc.stateMachines ??= [];
+  for (const n of Object.values(doc.nodes)) {
+    const rec = n;
+    for (const [k, v] of Object.entries({ ...BASE_DEFAULTS, ...TYPE_DEFAULTS[n.type] })) if (!(k in rec)) rec[k] = structuredClone(v);
+  }
+  return doc;
+}
+function getNode(doc, id) {
+  const n = doc.nodes[id];
+  if (!n) throw new Error(`Node "${id}" not found`);
+  return n;
+}
+function siblingsOf(doc, node2) {
+  if (node2.parent === null) return doc.root;
+  return getNode(doc, node2.parent).children;
+}
+function insertNode(doc, node2, parent = null, index) {
+  if (parent !== null) {
+    const p = getNode(doc, parent);
+    if (p.type !== "group") throw new Error(`Parent "${parent}" is a ${p.type}, only groups can hold children`);
+  }
+  node2.parent = parent;
+  doc.nodes[node2.id] = node2;
+  const list = siblingsOf(doc, node2);
+  list.splice(index ?? list.length, 0, node2.id);
+  if (parent !== null) assertNoCycle(doc, node2.id);
+}
+function detachInstancesOf(doc, mains, skip = /* @__PURE__ */ new Set()) {
+  const ids = Object.values(doc.nodes).flatMap((n) => n.type === "instance" && mains.has(n.source) && !skip.has(n.id) ? [n.id] : []);
+  for (const id of ids) detachInstance(doc, id, (d, t, a) => evaluate(d, t, a.id));
+  return ids;
+}
+function removeNode(doc, id) {
+  const node2 = getNode(doc, id);
+  const gone = /* @__PURE__ */ new Set();
+  const walk2 = (nid) => {
+    gone.add(nid);
+    const n = doc.nodes[nid];
+    if (n?.type === "group") n.children.forEach(walk2);
+  };
+  walk2(id);
+  const list = siblingsOf(doc, node2);
+  list.splice(list.indexOf(id), 1);
+  detachInstancesOf(doc, gone, gone);
+  for (const g of gone) delete doc.nodes[g];
+  for (const n of Object.values(doc.nodes)) if (n.type === "instance") for (const g of gone) delete n.overrides[g];
+  for (const a of doc.animations) a.tracks = a.tracks.filter((t) => !gone.has(t.nodeId));
+  for (const sm of doc.stateMachines ?? []) sm.listeners = sm.listeners.filter((l) => !gone.has(l.nodeId));
+}
+function isAncestor(doc, ancestor, id) {
+  let cur = doc.nodes[id]?.parent ?? null;
+  while (cur !== null) {
+    if (cur === ancestor) return true;
+    cur = doc.nodes[cur]?.parent ?? null;
+  }
+  return false;
+}
+function walkNodes(doc, fn) {
+  const visit2 = (ids, depth) => {
+    for (const id of ids) {
+      const n = doc.nodes[id];
+      if (!n) continue;
+      fn(n, depth);
+      if (n.type === "group") visit2(n.children, depth + 1);
+    }
+  };
+  visit2(doc.root, 0);
+}
+function getAnimation(doc, id) {
+  const aid = id ?? doc.activeAnimation;
+  const a = doc.animations.find((x) => x.id === aid || x.name === aid);
+  if (!a) throw new Error(aid ? `Animation "${aid}" not found` : "Document has no active animation, run anim.new first");
+  return a;
+}
+function clone(v) {
+  return structuredClone(v);
 }
 
 // ../core/src/geometry.ts
@@ -7673,14 +7850,14 @@ function rectContour(w, h) {
   return { closed: true, points: [pt(-w / 2, -h / 2), pt(w / 2, -h / 2), pt(w / 2, h / 2), pt(-w / 2, h / 2)] };
 }
 function nodeContours(node2) {
-  if (node2.type === "group") return [];
+  if (node2.type === "group" || node2.type === "instance") return [];
   if (node2.type === "image") return [rectContour(node2.width, node2.height)];
   if (node2.type === "text") {
     const l = textLayout(node2);
     return [rectContour(l.width, l.height)];
   }
-  const main2 = shapeContour(node2);
-  return node2.type === "path" ? [main2, ...node2.subpaths ?? []] : [main2];
+  const main3 = shapeContour(node2);
+  return node2.type === "path" ? [main3, ...node2.subpaths ?? []] : [main3];
 }
 function forEachSegment(points, closed, fn) {
   const n = points.length;
@@ -7707,6 +7884,7 @@ function cubicAt(p0, p1, p2, p3, t) {
 function nodeBounds(doc, id) {
   const node2 = doc.nodes[id];
   if (!node2) return null;
+  if (node2.type === "instance" && !node2.children) return nodeBounds(resolveInstances(doc, null, void 0, id), id);
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -7717,8 +7895,8 @@ function nodeBounds(doc, id) {
     maxX = Math.max(maxX, x);
     maxY = Math.max(maxY, y);
   };
-  if (node2.type === "group") {
-    for (const c of node2.children) {
+  if (node2.type === "group" || node2.type === "instance") {
+    for (const c of childrenOf(node2)) {
       const b = nodeBounds(doc, c);
       if (b) {
         add(b.x, b.y);
@@ -7887,11 +8065,11 @@ function drawNode(ctx, doc, node2, alpha, opts) {
   ctx.transform(...localMatrix(node2.transform));
   const px = pixelScale(ctx, opts.scale ?? 1);
   const a = alpha * Math.min(1, Math.max(0, node2.opacity));
-  if (node2.type === "group") {
-    let kids = node2.children;
+  if (node2.type === "group" || node2.type === "instance") {
+    let kids = childrenOf(node2);
     if (node2.clip && kids.length > 1) {
       const mask = doc.nodes[kids[0]];
-      if (mask && mask.type !== "group") {
+      if (mask && mask.type !== "group" && mask.type !== "instance") {
         ctx.save();
         ctx.transform(...localMatrix(mask.transform));
         ctx.beginPath();
@@ -7975,6 +8153,7 @@ function drawNode(ctx, doc, node2, alpha, opts) {
   ctx.restore();
 }
 function renderDocument(ctx, doc, opts = {}) {
+  doc = resolveInstances(doc);
   const s = opts.scale ?? 1;
   ctx.save();
   ctx.setTransform(s, 0, 0, s, opts.offsetX ?? 0, opts.offsetY ?? 0);
@@ -8044,12 +8223,12 @@ function exportSvg(doc, time3 = 0, animation) {
     if (!n || !n.visible) return "";
     const m = localMatrix(n.transform).map((v) => +v.toFixed(5)).join(" ");
     const attrs = `transform="matrix(${m})" opacity="${n.opacity}" data-name="${esc(n.name)}"${filterFor(n)}`;
-    if (n.type === "group") {
-      let kids = n.children;
+    if (n.type === "group" || n.type === "instance") {
+      let kids = childrenOf(n);
       let clip = "";
       if (n.clip && kids.length > 1) {
         const mask = d.nodes[kids[0]];
-        if (mask && mask.type !== "group") {
+        if (mask && mask.type !== "group" && mask.type !== "instance") {
           const mm = localMatrix(mask.transform).map((v) => +v.toFixed(5)).join(" ");
           defs.push(`<clipPath id="${n.id}-clip"><path transform="matrix(${mm})" d="${nodeContours(mask).map((c) => contourToSvgPath(c.points, c.closed)).join("")}"/></clipPath>`);
           clip = ` clip-path="url(#${n.id}-clip)"`;
@@ -8192,10 +8371,10 @@ function trimItem(ctx, node2) {
   };
 }
 function geometryItems(ctx, node2) {
-  const main2 = geometryItem(ctx, node2);
-  if (!main2) return [];
-  if (node2.type !== "path") return [main2];
-  return [main2, ...node2.subpaths.filter((c) => c.points.length > 1).map((c, i) => ({ ty: "sh", nm: `Path ${i + 2}`, d: 1, ks: { a: 0, k: shapeData(c.points, c.closed) } }))];
+  const main3 = geometryItem(ctx, node2);
+  if (!main3) return [];
+  if (node2.type !== "path") return [main3];
+  return [main3, ...node2.subpaths.filter((c) => c.points.length > 1).map((c, i) => ({ ty: "sh", nm: `Path ${i + 2}`, d: 1, ks: { a: 0, k: shapeData(c.points, c.closed) } }))];
 }
 function geometryItem(ctx, node2) {
   const tr = (prop2, value) => ({ track: trackFor(ctx, node2.id, prop2), value });
@@ -8320,7 +8499,7 @@ function layerEffects(node2) {
 function layerMask(ctx, doc, node2) {
   if (node2.type !== "group" || !node2.clip || node2.children.length < 2) return void 0;
   const mask = doc.nodes[node2.children[0]];
-  if (!mask || mask.type === "group") return void 0;
+  if (!mask || mask.type === "group" || mask.type === "instance") return void 0;
   if (["transform.x", "transform.y", "transform.rotation", "transform.scaleX", "transform.scaleY"].some((p) => trackFor(ctx, node2.id, p) || trackFor(ctx, mask.id, p)))
     ctx.warnings.push(`"${node2.name}": the clip mask is exported at its rest position`);
   const m = multiply(localMatrix(node2.transform), localMatrix(mask.transform));
@@ -8344,7 +8523,10 @@ function layerMask(ctx, doc, node2) {
 }
 var IDENTITY_KS = { o: { a: 0, k: 100 }, r: { a: 0, k: 0 }, p: { a: 0, k: [0, 0, 0] }, a: { a: 0, k: [0, 0, 0] }, s: { a: 0, k: [100, 100, 100] } };
 function exportLottie(doc, animId, warnings = []) {
-  const anim = doc.animations.length && (animId || doc.activeAnimation) ? getAnimation(doc, animId) : null;
+  const source = doc;
+  let anim = doc.animations.length && (animId || doc.activeAnimation) ? getAnimation(doc, animId) : null;
+  doc = flattenInstances(doc, anim ? [anim] : [], (t, a) => evaluate(source, t, a.id));
+  anim = anim && doc.animations.find((a) => a.id === anim.id);
   const duration3 = anim?.duration ?? 1;
   const frames = Math.max(1, Math.round(duration3 * doc.fps));
   const ctx = { anim, fps: doc.fps, frames, warnings };
@@ -28201,7 +28383,11 @@ var NodePatch = external_exports.strictObject({
   lineHeight: Num.positive().optional(),
   letterSpacing: Num.optional(),
   align: external_exports.enum(["left", "center", "right"]).optional(),
-  src: external_exports.string().optional()
+  src: external_exports.string().optional(),
+  source: external_exports.string().min(1).optional(),
+  animation: external_exports.string().min(1).nullable().optional(),
+  delay: Num.optional(),
+  speed: Num.positive().optional()
 });
 var EaseSchema = external_exports.custom(isEase, {
   message: 'Ease must be linear, hold, easeIn, easeOut, easeInOut, backIn, backOut, backInOut or {"cubic":[x1,y1,x2,y2]}'
@@ -28349,6 +28535,7 @@ var Time = external_exports.number().finite().min(0);
 var TRIM_FIELDS = ["trimStart", "trimEnd", "trimOffset"];
 var TYPE_FIELDS = {
   group: ["clip"],
+  instance: ["source", "animation", "delay", "speed"],
   rect: ["width", "height", "cornerRadius", ...TRIM_FIELDS],
   ellipse: ["width", "height", ...TRIM_FIELDS],
   polygon: ["radius", "sides", ...TRIM_FIELDS],
@@ -28377,6 +28564,13 @@ function applyPatch(node2, patch) {
     } else n[key] = value;
   }
 }
+function checkInstance(doc, n) {
+  if (n.type !== "instance") return;
+  const main3 = doc.nodes[n.source];
+  if (main3?.type !== "group" || !main3.component) throw new Error(`source: "${n.source}" is not a component. Use an id from component.list, or run component.create first`);
+  if (n.animation !== null) n.animation = getAnimation(doc, n.animation).id;
+  assertNoCycle(doc, n.id);
+}
 function summary(doc) {
   const tree = [];
   walkNodes(doc, (n, depth) => {
@@ -28387,6 +28581,7 @@ function summary(doc) {
       name: n.name,
       depth,
       parent: n.parent,
+      ...n.type === "group" && n.component ? { component: true } : n.type === "instance" ? { source: n.source } : {},
       visible: n.visible,
       bounds: b && { x: +b.x.toFixed(1), y: +b.y.toFixed(1), width: +b.width.toFixed(1), height: +b.height.toFixed(1) }
     });
@@ -28420,7 +28615,10 @@ function copySubtree(doc, id, parent, index) {
     const n = clone(src);
     n.id = nextId(doc, "n");
     map2.set(srcId, n.id);
-    if (n.type === "group") n.children = [];
+    if (n.type === "group") {
+      n.children = [];
+      n.component = false;
+    }
     insertNode(doc, n, par, idx);
     if (src.type === "group") for (const c of src.children) copy(c, n.id);
   };
@@ -28521,6 +28719,7 @@ var coreCommands = [
     run: ({ doc }, p) => {
       const n = getNode(doc, p.id);
       applyPatch(n, p.props);
+      checkInstance(doc, n);
       return { id: n.id, node: n };
     }
   }),
@@ -28531,7 +28730,10 @@ var coreCommands = [
     params: external_exports.object({ ids: external_exports.array(Id).min(1), props: NodePatch }),
     mutates: true,
     run: ({ doc }, p) => {
-      for (const id of p.ids) applyPatch(getNode(doc, id), p.props);
+      for (const id of p.ids) {
+        applyPatch(getNode(doc, id), p.props);
+        checkInstance(doc, getNode(doc, id));
+      }
       return { ids: p.ids };
     }
   }),
@@ -28546,7 +28748,7 @@ var coreCommands = [
   defineCommand({
     id: "node.delete",
     title: "Delete",
-    description: "Delete nodes (with their children and animation tracks).",
+    description: "Delete nodes (with their children and animation tracks). Instances of a deleted component stay as plain groups.",
     params: external_exports.object({ ids: external_exports.array(Id).min(1) }),
     mutates: true,
     run: ({ doc }, p) => {
@@ -28641,6 +28843,7 @@ var coreCommands = [
     run: ({ doc, editor }, p) => {
       const g = getNode(doc, p.id);
       if (g.type !== "group") throw new Error(`"${p.id}" is not a group`);
+      detachInstancesOf(doc, /* @__PURE__ */ new Set([g.id]));
       const list = siblingsOf(doc, g);
       let at = list.indexOf(g.id);
       const kids = [...g.children];
@@ -28718,6 +28921,7 @@ var coreCommands = [
       const a = getAnimation(doc, p.id);
       doc.animations = doc.animations.filter((x) => x !== a);
       for (const sm of doc.stateMachines) for (const st of sm.states) if (st.animation === a.id) st.animation = null;
+      for (const n of Object.values(doc.nodes)) if (n.type === "instance" && n.animation === a.id) n.animation = null;
       if (doc.activeAnimation === a.id) doc.activeAnimation = doc.animations[0]?.id ?? null;
       return { deleted: a.id };
     }
@@ -28742,6 +28946,7 @@ var coreCommands = [
     run: ({ doc }, p) => {
       const node2 = getNode(doc, p.nodeId);
       const anim = getAnimation(doc, p.animation);
+      if (node2.type === "instance" && (p.prop === "delay" || p.prop === "speed" || p.prop.startsWith("overrides"))) throw new Error(`prop: "${p.prop}" of an instance cannot be animated. Set it with node.update or component.override`);
       const current = getProp(node2, p.prop);
       if (current === void 0) throw new Error(`${node2.type} node has no property "${p.prop}"`);
       let value = p.value === void 0 ? clone(current) : p.value;
@@ -29997,24 +30202,53 @@ function collect(doc, ids) {
     return true;
   });
   roots.forEach(walk2);
+  const mains = [];
+  for (let again = true; again; ) {
+    again = false;
+    for (const n of Object.values(nodes))
+      if (n.type === "instance" && !nodes[n.source] && doc.nodes[n.source]) {
+        mains.push(n.source);
+        walk2(n.source);
+        again = true;
+      }
+  }
   const tracks = {};
   for (const a of doc.animations) {
     const ts = a.tracks.filter((t) => t.nodeId in nodes).map((t) => clone(t));
     if (ts.length) tracks[a.name] = ts;
   }
-  return { format: "anima-fragment", roots, nodes, tracks };
+  return { format: "anima-fragment", roots, nodes, tracks, mains, animations: Object.fromEntries(doc.animations.map((a) => [a.id, a.name])) };
 }
 function paste(doc, frag, parent, dx, dy) {
   const map2 = /* @__PURE__ */ new Map();
+  const here = (id) => {
+    const a = doc.nodes[id], b = frag.nodes[id];
+    return a?.type === "group" && a.component && a.name === b?.name;
+  };
+  const needed = new Set(Object.values(frag.nodes).flatMap((n) => n.type === "instance" && !here(n.source) ? [n.source] : []));
   for (const id of Object.keys(frag.nodes)) map2.set(id, nextId(doc, "n"));
   const add = (oldId, par) => {
     const n = clone(frag.nodes[oldId]);
     n.id = map2.get(oldId);
     const kids = n.type === "group" ? n.children : [];
-    if (n.type === "group") n.children = [];
+    if (n.type === "group") {
+      n.children = [];
+      n.component = needed.has(oldId);
+    }
+    if (n.type === "instance") {
+      if (needed.has(n.source)) n.source = map2.get(n.source) ?? n.source;
+      n.overrides = Object.fromEntries(Object.entries(n.overrides).map(([k, v]) => [needed.has(frag.nodes[oldId].source) ? map2.get(k) ?? k : k, v]));
+      const name = n.animation && frag.animations?.[n.animation];
+      n.animation = doc.animations.find((a) => a.name === name)?.id ?? null;
+    }
     insertNode(doc, n, par);
     for (const k of kids) if (frag.nodes[k]) add(k, n.id);
   };
+  for (const m of frag.mains ?? [])
+    if (needed.has(m)) {
+      add(m, null);
+      doc.nodes[map2.get(m)].visible = false;
+    }
   for (const r of frag.roots) {
     add(r, parent);
     const n = doc.nodes[map2.get(r)];
@@ -30027,7 +30261,7 @@ function paste(doc, frag, parent, dx, dy) {
     if (!anim) continue;
     for (const t of tracks) {
       const nodeId = map2.get(t.nodeId);
-      if (!nodeId) continue;
+      if (!nodeId || !doc.nodes[nodeId]) continue;
       const keys = t.keys.map((k) => {
         const isX = t.prop === "transform.x" && frag.roots.includes(t.nodeId);
         const isY = t.prop === "transform.y" && frag.roots.includes(t.nodeId);
@@ -30407,6 +30641,8 @@ var StateMachineRuntime = class {
   current;
   previous = null;
   mixTime = 0;
+  /** Seconds since the machine started: instances that play their own animation ignore state changes. */
+  wall = 0;
   mixDuration = 0;
   /** Names of states entered, oldest first (for agents and tests). */
   history = [];
@@ -30482,6 +30718,7 @@ var StateMachineRuntime = class {
   /** Advance by dt seconds. Returns true while something is still moving. */
   advance(dt) {
     const step = (p) => p.time += dt * (p.state.speed || 1);
+    this.wall += dt;
     step(this.current);
     if (this.previous) {
       step(this.previous);
@@ -30494,6 +30731,7 @@ var StateMachineRuntime = class {
   /** Nothing animates until an input changes: rest state, or a one-shot animation that has ended. */
   isSettled() {
     if (this.previous) return false;
+    if (Object.values(this.doc.nodes).some((n) => n.type === "instance" && n.animation !== null)) return false;
     const a = this.anim(this.current.state);
     if (!a || !a.tracks.length) return true;
     return a.loop === "none" && this.current.time >= a.duration;
@@ -30507,7 +30745,8 @@ var StateMachineRuntime = class {
       return { out, a };
     };
     const cur = pose(this.current);
-    if (!this.previous) return cur.out;
+    const finish = () => resolveInstances(cur.out, { rest: this.doc, anim: cur.a, time: this.current.time, wall: this.wall });
+    if (!this.previous) return finish();
     const prev = pose(this.previous);
     const w = Math.min(1, this.mixTime / (this.mixDuration || 1));
     const touched = new Set([...prev.a?.tracks ?? [], ...cur.a?.tracks ?? []].map((t) => `${t.nodeId}\0${t.prop}`));
@@ -30520,7 +30759,7 @@ var StateMachineRuntime = class {
       } catch {
       }
     }
-    return cur.out;
+    return finish();
   }
   /** Feed a pointer event for a node (and its ancestors, so listeners on groups fire too). */
   pointer(event, nodeId) {
@@ -30795,6 +31034,161 @@ function embedHtml(doc, playerJs, opts = {}) {
 `;
 }
 
+// ../core/src/commands-component.ts
+var Id3 = external_exports.string().min(1);
+function main(doc, ref) {
+  const all = Object.values(doc.nodes).filter((n) => n.type === "group" && n.component);
+  const hit = all.find((n) => n.id === ref) ?? all.find((n) => n.name === ref);
+  if (!hit) throw new Error(`component: no component "${ref}". ${all.length ? `Available: ${all.map((n) => `${n.id} "${n.name}"`).join(", ")}` : "Run component.create first"}`);
+  return hit;
+}
+function instance(doc, id) {
+  const n = getNode(doc, id);
+  if (n.type !== "instance") throw new Error(`id: "${id}" is a ${n.type}, not an instance`);
+  return n;
+}
+function centrePivot(doc, g) {
+  const b = nodeBounds(doc, g.id);
+  if (!b) return;
+  const local = apply(invert(worldMatrix(doc, g.id)), b.x + b.width / 2, b.y + b.height / 2);
+  const at = apply(localMatrix(g.transform), local.x, local.y);
+  Object.assign(g.transform, { x: at.x, y: at.y, originX: local.x, originY: local.y });
+}
+var componentCommands = [
+  defineCommand({
+    id: "component.create",
+    title: "Create component",
+    description: "Turn layers into a reusable component. One plain group becomes the main itself; anything else is wrapped in a new group. Edit the main and every instance follows. Then use component.place.",
+    params: external_exports.object({ ids: external_exports.array(Id3).min(1), name: external_exports.string().min(1).optional() }),
+    mutates: true,
+    run: ({ doc, editor }, p) => {
+      const only = p.ids.length === 1 ? getNode(doc, p.ids[0]) : null;
+      if (only?.type === "group" && only.component) throw new Error(`ids: "${only.id}" is already a component. Use component.place to add an instance`);
+      const moves = only && doc.animations.some((a) => a.tracks.some((t) => t.nodeId === only.id));
+      let g;
+      if (only?.type === "group" && !moves) g = only;
+      else {
+        const top = p.ids.map((id) => getNode(doc, id)).filter((n) => !p.ids.some((o) => o !== n.id && isAncestor(doc, o, n.id)));
+        const parent = top[0].parent;
+        if (top.some((n) => n.parent !== parent)) throw new Error("ids: layers must share the same parent. Run node.group first");
+        const list = parent ? getNode(doc, parent).children : doc.root;
+        const order = top.map((n) => n.id).sort((a, b) => list.indexOf(a) - list.indexOf(b));
+        g = makeNode(doc, "group", { name: only?.name ?? "Component" });
+        insertNode(doc, g, parent, list.indexOf(order[order.length - 1]) + 1);
+        for (const id of order) {
+          const n = getNode(doc, id);
+          list.splice(list.indexOf(id), 1);
+          insertNode(doc, n, g.id);
+        }
+      }
+      centrePivot(doc, g);
+      if (p.name) g.name = p.name;
+      g.component = true;
+      editor.state.selection = [g.id];
+      return { id: g.id, name: g.name };
+    }
+  }),
+  defineCommand({
+    id: "component.list",
+    title: "Components",
+    description: "Components in the document with their layers (ids for component.override) and instances.",
+    params: external_exports.object({}),
+    mutates: false,
+    run: ({ doc }) => {
+      const layers = (id) => {
+        const n = doc.nodes[id];
+        return [{ id, type: n.type, name: n.name }, ...n.type === "group" ? n.children.flatMap(layers) : []];
+      };
+      return {
+        components: Object.values(doc.nodes).flatMap((n) => n.type === "group" && n.component ? [{ id: n.id, name: n.name, layers: n.children.flatMap(layers), instances: instancesOf(doc, n.id) }] : [])
+      };
+    }
+  }),
+  defineCommand({
+    id: "component.place",
+    title: "Place instance",
+    description: 'Add an instance of a component (id or name), centred on x,y (default: next to the main). The motion inside follows the playing animation; delay (seconds) staggers copies and wraps in loops, speed multiplies, animation (id or name) plays another one. Example: {"component":"n5","x":300,"y":200,"delay":0.2}.',
+    params: external_exports.object({
+      component: Id3,
+      x: external_exports.number().finite().optional(),
+      y: external_exports.number().finite().optional(),
+      parent: Id3.nullable().optional(),
+      name: external_exports.string().optional(),
+      delay: external_exports.number().finite().default(0),
+      speed: external_exports.number().positive().default(1),
+      animation: Id3.nullable().default(null)
+    }),
+    mutates: true,
+    run: ({ doc, editor }, p) => {
+      const m = main(doc, p.component);
+      const b = nodeBounds(doc, m.id);
+      const count = instancesOf(doc, m.id).length + 1;
+      const n = makeNode(doc, "instance", {
+        name: p.name ?? `${m.name} ${count + 1}`,
+        source: m.id,
+        delay: p.delay,
+        speed: p.speed,
+        animation: p.animation,
+        transform: { ...m.transform, x: p.x ?? m.transform.x + (b?.width ?? 0) + 24, y: p.y ?? m.transform.y }
+      });
+      insertNode(doc, n, p.parent === void 0 ? m.parent : p.parent);
+      checkInstance(doc, n);
+      editor.state.selection = [n.id];
+      return { id: n.id };
+    }
+  }),
+  defineCommand({
+    id: "component.override",
+    title: "Override in instance",
+    description: 'Fix one property of one layer inside an instance, for example its text or colour. nodeId is the layer id inside the main (component.list shows them); value null removes the override. Example: {"id":"n9","nodeId":"n3","prop":"text","value":"Buy"}.',
+    params: external_exports.object({ id: Id3, nodeId: Id3, prop: external_exports.string().min(1), value: external_exports.union([external_exports.string(), external_exports.number().finite(), external_exports.boolean(), external_exports.null()]) }),
+    mutates: true,
+    run: ({ doc }, p) => {
+      const n = instance(doc, p.id);
+      const layer = getNode(doc, p.nodeId);
+      if (!isAncestor(doc, n.source, layer.id)) throw new Error(`nodeId: "${p.nodeId}" is not a layer of component "${n.source}". Run component.list to see its layers`);
+      if (["id", "type", "parent", "children", "component", "source", "overrides"].includes(p.prop.split(".")[0])) throw new Error(`prop: "${p.prop}" cannot be overridden`);
+      const current = getProp(layer, p.prop);
+      if (p.value !== null) {
+        if (current === void 0 || current === null || typeof current === "object") throw new Error(`prop: a ${layer.type} has no single value at "${p.prop}". Use a path such as text, fill.color, opacity or transform.x`);
+        if (typeof current !== typeof p.value) throw new Error(`value: "${p.prop}" needs a ${typeof current}`);
+        if (/(^|\.)color$/.test(p.prop) && !ColorSchema.safeParse(p.value).success) throw new Error(`value: "${p.prop}" needs a colour like #3a2cff`);
+        (n.overrides[layer.id] ??= {})[p.prop] = p.value;
+      } else if (n.overrides[layer.id]) {
+        delete n.overrides[layer.id][p.prop];
+        if (!Object.keys(n.overrides[layer.id]).length) delete n.overrides[layer.id];
+      }
+      return { overrides: clone(n.overrides) };
+    }
+  }),
+  defineCommand({
+    id: "component.detach",
+    title: "Detach instance",
+    description: "Turn an instance into an ordinary group with its own layers and keyframes. The picture does not change.",
+    params: external_exports.object({ id: Id3 }),
+    mutates: true,
+    run: ({ doc, editor }, p) => {
+      instance(doc, p.id);
+      detachInstance(doc, p.id, (d, t, a) => evaluate(d, t, a.id));
+      editor.state.selection = [p.id];
+      return { id: p.id, children: doc.nodes[p.id].children };
+    }
+  }),
+  defineCommand({
+    id: "component.release",
+    title: "Turn back into group",
+    description: "Make a component an ordinary group again. Its instances become groups too and keep their look.",
+    params: external_exports.object({ id: Id3 }),
+    mutates: true,
+    run: ({ doc }, p) => {
+      const m = main(doc, p.id);
+      const detached = detachInstancesOf(doc, /* @__PURE__ */ new Set([m.id]));
+      m.component = false;
+      return { id: m.id, detached };
+    }
+  })
+];
+
 // ../core/src/video.ts
 function videoFps(format, fps) {
   return format === "gif" ? 100 / Math.max(2, Math.round(100 / fps)) : fps;
@@ -30805,7 +31199,7 @@ var ANIMA_VERSION = "0.2.0";
 var PRODUCT_NAME = "Kinetra";
 var ATTRIBUTION = "Based on RaveAnima by Dias Zhumagaliyev: https://dias.now \xB7 hello@dias.now";
 function createEditor(doc) {
-  return new Editor([...coreCommands, ...editCommands, ...smCommands], doc);
+  return new Editor([...coreCommands, ...editCommands, ...componentCommands, ...smCommands], doc);
 }
 
 // src/backend.ts
@@ -30906,6 +31300,12 @@ Fast motion: anim.preset {nodeId, preset, time} with fadeIn, popIn, slideInUp/Le
 pulse, heartbeat, float, wiggle, shake, spin, blink, draw (trim), fadeOut, popOut.
 ease (curve to the NEXT key): linear, hold, easeIn, easeOut, easeInOut, backIn, backOut, backInOut, {"cubic":[x1,y1,x2,y2]}.
 Values not keyed stay at the rest pose. node.update edits the rest pose.
+
+## Components
+component.create {ids} makes a reusable main; component.place {component, x, y, delay, speed, animation} adds a linked copy
+(delay staggers the motion inside); component.override {id, nodeId, prop, value} changes text or colour in one copy;
+component.list shows layer ids; component.detach / component.release turn them back into groups.
+Animate the layers inside the main: every instance follows.
 
 ## Workflow
 1. doc.new {width,height,background} (or doc_open)
@@ -31088,7 +31488,7 @@ async function exportTo(doc, path, opts = {}) {
     case "svg":
       return write(exportSvg(doc, opts.time ?? 0, opts.animation));
     case "html":
-      return write(embedHtml(doc, '/* Kinetra Player 0.2.0. Based on RaveAnima by Dias Zhumagaliyev: https://dias.now. MIT License */\n"use strict";var AnimaPlayer=(()=>{var O=Object.defineProperty;var Mt=Object.getOwnPropertyDescriptor;var Ct=Object.getOwnPropertyNames;var Pt=Object.prototype.hasOwnProperty;var Tt=(t,n,e)=>n in t?O(t,n,{enumerable:!0,configurable:!0,writable:!0,value:e}):t[n]=e;var Dt=(t,n)=>{for(var e in n)O(t,e,{get:n[e],enumerable:!0})},Et=(t,n,e,i)=>{if(n&&typeof n=="object"||typeof n=="function")for(let r of Ct(n))!Pt.call(t,r)&&r!==e&&O(t,r,{get:()=>n[r],enumerable:!(i=Mt(n,r))||i.enumerable});return t};var Nt=t=>Et(O({},"__esModule",{value:!0}),t);var m=(t,n,e)=>Tt(t,typeof n!="symbol"?n+"":n,e);var ee={};Dt(ee,{AnimaPlayer:()=>R,PLAYER_VERSION:()=>Zt});var P={trimStart:0,trimEnd:1,trimOffset:0},Rt={group:{children:[],clip:!1},rect:{width:200,height:200,cornerRadius:0,...P},ellipse:{width:200,height:200,...P},polygon:{radius:100,sides:6,...P},star:{radius:100,innerRadius:50,points:5,...P},path:{points:[],closed:!0,subpaths:[],fillRule:"nonzero",...P},text:{text:"Text",fontFamily:"SF Pro Display",fontSize:64,fontWeight:600,lineHeight:1.2,letterSpacing:0,align:"center"},image:{src:"",width:400,height:300}},It={visible:!0,locked:!1,opacity:1,blur:0,shadow:null};function ot(t){t.stateMachines??(t.stateMachines=[]);for(let n of Object.values(t.nodes)){let e=n;for(let[i,r]of Object.entries({...It,...Rt[n.type]}))i in e||(e[i]=structuredClone(r))}return t}function st(t,n){let e=n??t.activeAnimation,i=t.animations.find(r=>r.id===e||r.name===e);if(!i)throw new Error(e?`Animation "${e}" not found`:"Document has no active animation, run anim.new first");return i}function $(t){return structuredClone(t)}var at={easeIn:[.42,0,1,1],easeOut:[0,0,.58,1],easeInOut:[.42,0,.58,1],backIn:[.36,0,.66,-.56],backOut:[.34,1.56,.64,1],backInOut:[.68,-.6,.32,1.6]},re=["linear","hold",...Object.keys(at)];function jt(t){return t==="hold"?null:t==="linear"?[0,0,1,1]:typeof t=="string"?at[t]:t.cubic}function Y(t,n,e){let i=1-e;return 3*i*i*e*t+3*i*e*e*n+e*e*e}function Ot(t,n,e){let i=1-e;return 3*i*i*t+6*i*e*(n-t)+3*e*e*(1-n)}function Yt(t,n,e,i,r){if(r<=0)return 0;if(r>=1)return 1;let o=r;for(let u=0;u<8;u++){let c=Y(t,e,o)-r;if(Math.abs(c)<1e-6)return Y(n,i,o);let l=Ot(t,e,o);if(Math.abs(l)<1e-6)break;o-=c/l}let s=0,a=1;o=r;for(let u=0;u<40;u++){let c=Y(t,e,o);if(Math.abs(c-r)<1e-7)break;c<r?s=o:a=o,o=(s+a)/2}return Y(n,i,o)}function ut(t,n){let e=jt(t);return e?t==="linear"?n:Yt(e[0],e[1],e[2],e[3],n):n>=1?1:0}var Ft=/^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;function X(t){return typeof t=="string"&&Ft.test(t)}function F(t){if(!X(t))throw new Error(`Invalid colour "${t}", expected #rrggbb or #rrggbbaa`);let n=t.slice(1);n.length<=4&&(n=[...n].map(i=>i+i).join(""));let e=i=>parseInt(n.slice(i,i+2),16);return{r:e(0),g:e(2),b:e(4),a:n.length===8?e(6)/255:1}}function Xt({r:t,g:n,b:e,a:i}){let r=o=>Math.round(Math.min(255,Math.max(0,o))).toString(16).padStart(2,"0");return`#${r(t)}${r(n)}${r(e)}${i>=1?"":r(i*255)}`}function ct(t,n,e){let i=F(t),r=F(n);return Xt({r:i.r+(r.r-i.r)*e,g:i.g+(r.g-i.g)*e,b:i.b+(r.b-i.b)*e,a:i.a+(r.a-i.a)*e})}function k(t){let{r:n,g:e,b:i,a:r}=F(t);return`rgba(${n}, ${e}, ${i}, ${r})`}function L(t,n){let e=t;for(let i of n.split(".")){if(e===null||typeof e!="object")return;e=e[i]}return e}function T(t,n,e){let i=n.split("."),r=t;for(let s of i.slice(0,-1)){let a=r[s];if(a===null||typeof a!="object")throw new Error(`Property path "${n}" does not exist`);r=a}let o=i[i.length-1];if(!(o in r))throw new Error(`Property path "${n}" does not exist`);r[o]=e}function lt(t){return Array.isArray(t)&&t.every(n=>n&&typeof n=="object"&&"x"in n&&"outX"in n)}function D(t,n,e){return typeof t=="number"&&typeof n=="number"?t+(n-t)*e:X(t)&&X(n)?ct(t,n,Math.min(1,Math.max(0,e))):lt(t)&&lt(n)&&t.length===n.length?t.map((i,r)=>{let o=n[r],s=a=>i[a]+(o[a]-i[a])*e;return{x:s("x"),y:s("y"),inX:s("inX"),inY:s("inY"),outX:s("outX"),outY:s("outY")}}):e>=1?n:t}function U(t,n){let e=t.duration;if(e<=0)return 0;if(t.loop==="none")return Math.min(Math.max(n,0),e);if(n>=0&&n<e)return n;if(t.loop==="loop")return(n%e+e)%e;let i=(n%(2*e)+2*e)%(2*e);return i<=e?i:2*e-i}function W(t,n){if(t.length===0)return;let e=t[0];if(n<=e.time)return e.value;for(let i=0;i<t.length-1;i++){let r=t[i],o=t[i+1];if(n<o.time){let s=o.time-r.time,a=s<=0?1:(n-r.time)/s;return D(r.value,o.value,ut(r.ease,a))}}return t[t.length-1].value}function H(t,n,e){let i=$(t);if(t.animations.length===0||e===void 0&&!t.activeAnimation)return i;let r=st(t,e),o=U(r,n);for(let s of r.tracks)Lt(i,s,o);return i}function Lt(t,n,e){let i=t.nodes[n.nodeId];if(!i)return;let r=W(n.keys,e);if(r!==void 0)try{T(i,n.prop,$(r))}catch{}}var pt=[1,0,0,1,0,0];function zt(t,n){return[t[0]*n[0]+t[2]*n[1],t[1]*n[0]+t[3]*n[1],t[0]*n[2]+t[2]*n[3],t[1]*n[2]+t[3]*n[3],t[0]*n[4]+t[2]*n[5]+t[4],t[1]*n[4]+t[3]*n[5]+t[5]]}function bt(t){let n=t[0]*t[3]-t[1]*t[2];if(Math.abs(n)<1e-12)return[...pt];let e=1/n;return[t[3]*e,-t[1]*e,-t[2]*e,t[0]*e,(t[2]*t[5]-t[3]*t[4])*e,(t[1]*t[4]-t[0]*t[5])*e]}function gt(t,n,e){return{x:t[0]*n+t[2]*e+t[4],y:t[1]*n+t[3]*e+t[5]}}function z(t){let n=t.rotation*Math.PI/180,e=Math.cos(n),i=Math.sin(n),r=e*t.scaleX,o=i*t.scaleX,s=-i*t.scaleY,a=e*t.scaleY;return[r,o,s,a,t.x-r*t.originX-s*t.originY,t.y-o*t.originX-a*t.originY]}function yt(t,n){let e=[],i=t.nodes[n];for(;i;)e.unshift(i),i=i.parent?t.nodes[i.parent]:void 0;return e.reduce((r,o)=>zt(r,z(o.transform)),[...pt])}var K=.5522847498;function h(t,n,e=0,i=0,r=0,o=0){return{x:t,y:n,inX:e,inY:i,outX:r,outY:o}}function Bt(t){switch(t.type){case"path":return{points:t.points,closed:t.closed};case"ellipse":{let n=t.width/2,e=t.height/2,i=n*K,r=e*K;return{closed:!0,points:[h(0,-e,-i,0,i,0),h(n,0,0,-r,0,r),h(0,e,i,0,-i,0),h(-n,0,0,r,0,-r)]}}case"rect":{let n=t.width/2,e=t.height/2,i=Math.max(0,Math.min(t.cornerRadius,n,e));if(i===0)return{closed:!0,points:[h(-n,-e),h(n,-e),h(n,e),h(-n,e)]};let r=i*K;return{closed:!0,points:[h(-n+i,-e,-r,0,0,0),h(n-i,-e,0,0,r,0),h(n,-e+i,0,-r,0,0),h(n,e-i,0,0,0,r),h(n-i,e,r,0,0,0),h(-n+i,e,0,0,-r,0),h(-n,e-i,0,r,0,0),h(-n,-e+i,0,0,0,-r)]}}case"polygon":{let n=Math.max(3,Math.round(t.sides));return{closed:!0,points:Array.from({length:n},(e,i)=>{let r=-Math.PI/2+i*2*Math.PI/n;return h(Math.cos(r)*t.radius,Math.sin(r)*t.radius)})}}case"star":{let n=Math.max(2,Math.round(t.points));return{closed:!0,points:Array.from({length:n*2},(e,i)=>{let r=-Math.PI/2+i*Math.PI/n,o=i%2===0?t.radius:t.innerRadius;return h(Math.cos(r)*o,Math.sin(r)*o)})}}}}var xt=(t,n,e)=>{let i=Number(/(\\d+(?:\\.\\d+)?)px/.exec(n)?.[1]??16);return t.length*(i*.56+e)};function vt(t){xt=t}function V(t){return`${t.fontWeight} ${t.fontSize}px ${/[\\s,]/.test(t.fontFamily)&&!t.fontFamily.includes(",")?`"${t.fontFamily}"`:t.fontFamily}`}function Z(t){let n=V(t),e=t.text.split(`\n`),i=t.fontSize*t.lineHeight,r=e.map(a=>xt(a,n,t.letterSpacing)),o=Math.max(0,...r),s=e.length*i;return{width:o,height:s,lines:e.map((a,u)=>({text:a,width:r[u],x:t.align==="left"?-o/2:t.align==="right"?o/2:0,y:-s/2+i*(u+.5)}))}}function mt(t,n){return{closed:!0,points:[h(-t/2,-n/2),h(t/2,-n/2),h(t/2,n/2),h(-t/2,n/2)]}}function E(t){if(t.type==="group")return[];if(t.type==="image")return[mt(t.width,t.height)];if(t.type==="text"){let e=Z(t);return[mt(e.width,e.height)]}let n=Bt(t);return t.type==="path"?[n,...t.subpaths??[]]:[n]}function N(t,n,e){let i=t.length,r=n?i:i-1;for(let o=0;o<r;o++){let s=t[o],a=t[(o+1)%i];e(s,s.x+s.outX,s.y+s.outY,a.x+a.inX,a.y+a.inY,a)}}function ht(t,n,e,i,r){let o=1-r;return o*o*o*t+3*o*o*r*n+3*o*r*r*e+r*r*r*i}function ft(t){let n=[];return N(t.points,t.closed,(e,i,r,o,s,a)=>n.push({x0:e.x,y0:e.y,c1x:i,c1y:r,c2x:o,c2y:s,x1:a.x,y1:a.y})),n}var J=24;function Gt(t){let n=[0],e=t.x0,i=t.y0,r=0;for(let o=1;o<=J;o++){let s=o/J,a=ht(t.x0,t.c1x,t.c2x,t.x1,s),u=ht(t.y0,t.c1y,t.c2y,t.y1,s);r+=Math.hypot(a-e,u-i),n.push(r),e=a,i=u}return n}function dt(t,n){let e=t[t.length-1];if(n<=0||e===0)return 0;if(n>=e)return 1;let i=1;for(;t[i]<n;)i++;let r=t[i-1],o=t[i];return(i-1+(n-r)/(o-r||1))/J}function _t(t,n,e){let r=(f=>{let d=1-f,A=d*t.x0+f*t.c1x,x=d*t.y0+f*t.c1y,w=d*t.c1x+f*t.c2x,S=d*t.c1y+f*t.c2y,M=d*t.c2x+f*t.x1,C=d*t.c2y+f*t.y1,et=d*A+f*w,nt=d*x+f*S,it=d*w+f*M,rt=d*S+f*C;return{ax:A,ay:x,cx:M,cy:C,dx:et,dy:nt,ex:it,ey:rt,x:d*et+f*it,y:d*nt+f*rt}})(n),o={x0:r.x,y0:r.y,c1x:r.ex,c1y:r.ey,c2x:r.cx,c2y:r.cy,x1:t.x1,y1:t.y1},s=n>=1?0:(e-n)/(1-n),a=1-s,u=a*o.x0+s*o.c1x,c=a*o.y0+s*o.c1y,l=a*o.c1x+s*o.c2x,p=a*o.c1y+s*o.c2y,y=a*o.c2x+s*o.x1,g=a*o.c2y+s*o.y1,b=a*u+s*l,v=a*c+s*p,I=a*l+s*y,j=a*p+s*g;return{x0:o.x0,y0:o.y0,c1x:u,c1y:c,c2x:b,c2y:v,x1:a*b+s*I,y1:a*v+s*j}}function wt(t,n,e,i){let r=[],o=Math.min(n,e),s=Math.max(n,e);if(s-o>=1-1e-9&&i%1===0)return t.map(ft);if(s-o<=1e-9)return[];o+=i,s+=i;let a=Math.floor(o);o-=a,s-=a;let u=s<=1?[[o,s]]:[[o,1],[0,s-1]];for(let c of t){let l=ft(c),p=l.map(Gt),y=p.map(b=>b[b.length-1]),g=y.reduce((b,v)=>b+v,0);if(g!==0)for(let[b,v]of u){let I=b*g,j=v*g,f=[],d=0;l.forEach((A,x)=>{let w=d,S=d+y[x];if(d=S,S<=I||w>=j)return;let M=dt(p[x],Math.max(0,I-w)),C=dt(p[x],Math.min(y[x],j-w));f.push(M<=0&&C>=1?A:_t(A,M,C))}),f.length&&r.push(f)}}return r}function B(t,n){switch(n.type){case"none":return null;case"solid":return k(n.color);case"linear":{let e=t.createLinearGradient(n.from.x,n.from.y,n.to.x,n.to.y);for(let i of n.stops)e.addColorStop(Math.min(1,Math.max(0,i.offset)),k(i.color));return e}case"radial":{let e=t.createRadialGradient(n.center.x,n.center.y,0,n.center.x,n.center.y,Math.max(1e-4,n.radius));for(let i of n.stops)e.addColorStop(Math.min(1,Math.max(0,i.offset)),k(i.color));return e}}}function Ut(t,n){let e=t.getTransform?.();return e&&Math.sqrt(Math.abs(e.a*e.d-e.b*e.c))||n}function $t(t,n){for(let{points:e,closed:i}of n)e.length&&(t.moveTo(e[0].x,e[0].y),N(e,i,(r,o,s,a,u,c)=>t.bezierCurveTo(o,s,a,u,c.x,c.y)),i&&t.closePath())}function Wt(t,n){for(let e of n){t.moveTo(e[0].x0,e[0].y0);for(let i of e)t.bezierCurveTo(i.c1x,i.c1y,i.c2x,i.c2y,i.x1,i.y1)}}function Ht(t){return"trimStart"in t&&(t.trimStart>0||t.trimEnd<1||(t.trimOffset??0)%1!==0)}function kt(t,n,e){n.blur>0&&"filter"in t&&(t.filter=`blur(${n.blur*e}px)`),n.shadow&&(t.shadowColor=k(n.shadow.color),t.shadowBlur=n.shadow.blur*e,t.shadowOffsetX=n.shadow.x*e,t.shadowOffsetY=n.shadow.y*e)}function Q(t){"filter"in t&&(t.filter="none"),t.shadowColor="rgba(0,0,0,0)",t.shadowBlur=0,t.shadowOffsetX=0,t.shadowOffsetY=0}function q(t,n,e,i,r){if(!e.visible||e.opacity<=0)return;t.save(),t.transform(...z(e.transform));let o=Ut(t,r.scale??1),s=i*Math.min(1,Math.max(0,e.opacity));if(e.type==="group"){let a=e.children;if(e.clip&&a.length>1){let c=n.nodes[a[0]];c&&c.type!=="group"&&(t.save(),t.transform(...z(c.transform)),t.beginPath(),$t(t,E(c)),t.restore(),t.clip(c.type==="path"?c.fillRule:"nonzero")),a=a.slice(1)}let u=e.blur>0||e.shadow;for(let c of a){let l=n.nodes[c];l&&(u?(t.save(),kt(t,e,o),q(t,n,l,s,r),t.restore()):q(t,n,l,s,r))}t.restore();return}if(t.globalAlpha=s,kt(t,e,o),e.type==="image"){let a=r.images?.get(e.src);a?t.drawImage(a,-e.width/2,-e.height/2,e.width,e.height):(t.fillStyle="rgba(10,10,11,0.06)",t.fillRect(-e.width/2,-e.height/2,e.width,e.height))}else if(e.type==="text"){let a=Z(e);t.font=V(e),t.textAlign=e.align,t.textBaseline="middle","letterSpacing"in t&&(t.letterSpacing=`${e.letterSpacing}px`);let u=B(t,e.fill),c=e.stroke&&e.stroke.width>0?B(t,e.stroke.paint):null;for(let l of a.lines)u!==null&&(t.fillStyle=u,t.fillText(l.text,l.x,l.y)),c!==null&&e.stroke&&(Q(t),t.strokeStyle=c,t.lineWidth=e.stroke.width,t.lineJoin=e.stroke.join,t.strokeText(l.text,l.x,l.y))}else{let a=E(e),u=Ht(e),c=a.some(p=>p.closed);t.beginPath(),u?Wt(t,wt(a,e.trimStart,e.trimEnd,e.trimOffset)):$t(t,a);let l=B(t,e.fill);if(l!==null&&c&&(t.fillStyle=l,t.fill(e.type==="path"?e.fillRule:"nonzero"),e.shadow&&(Q(t),e.blur>0&&"filter"in t&&(t.filter=`blur(${e.blur*o}px)`))),e.stroke&&e.stroke.width>0){let p=B(t,e.stroke.paint);p!==null&&(t.strokeStyle=p,t.lineWidth=e.stroke.width,t.lineJoin=e.stroke.join,t.lineCap=e.stroke.cap,t.stroke())}}t.restore()}function At(t,n,e={}){let i=e.scale??1;t.save(),t.setTransform(i,0,0,i,e.offsetX??0,e.offsetY??0),t.globalAlpha=1,Q(t),e.background!==!1&&(t.fillStyle=k(n.background),t.fillRect(0,0,n.width,n.height));for(let r of n.root){let o=n.nodes[r];o&&q(t,n,o,1,e)}t.restore()}function Kt(t){return[...new Set(Object.values(t.nodes).flatMap(n=>n.type==="image"&&n.src?[n.src]:[]))]}async function St(t,n,e=new Map){return await Promise.all(Kt(t).filter(i=>!e.has(i)).map(async i=>{try{e.set(i,await n(i))}catch{}})),e}function Jt(t,n){let e=n?t.stateMachines.find(i=>i.id===n||i.name===n):t.stateMachines[0];if(!e)throw new Error(n?`State machine "${n}" not found`:"Document has no state machine, run sm.new first");return e}function Vt(t,n,e,i=1){for(let r of n.tracks){let o=t.nodes[r.nodeId];if(!o)continue;let s=W(r.keys,e);if(s!==void 0)try{T(o,r.prop,i>=1?$(s):D(L(o,r.prop),s,i))}catch{}}}var G=class{constructor(n,e){m(this,"doc",n);m(this,"sm");m(this,"inputs",new Map);m(this,"fired",new Set);m(this,"hovered",null);m(this,"current");m(this,"previous",null);m(this,"mixTime",0);m(this,"mixDuration",0);m(this,"history",[]);this.sm=Jt(n,e);for(let r of this.sm.inputs)this.inputs.set(r.name,r.type==="trigger"?!1:r.value);let i=this.sm.states.find(r=>r.id===this.sm.initial)??this.sm.states[0];if(!i)throw new Error(`State machine "${this.sm.name}" has no states`);this.current={state:i,time:0},this.history.push(i.name),this.settle()}input(n){let e=this.sm.inputs.find(i=>i.name===n);if(!e)throw new Error(`Unknown input "${n}" (inputs: ${this.sm.inputs.map(i=>i.name).join(", ")||"none"})`);return e}setInput(n,e){let i=this.input(n);if(i.type==="trigger")return this.fire(n);this.inputs.set(n,i.type==="bool"?!!e:Number(e)),this.settle()}fire(n){let e=this.input(n);if(e.type!=="trigger")throw new Error(`"${n}" is a ${e.type} input; use setInput`);this.fired.add(n),this.settle()}anim(n){return n.animation?this.doc.animations.find(e=>e.id===n.animation)??null:null}progress(n){let e=this.anim(n.state);return!e||e.duration<=0?1:n.time/e.duration}holds(n){let e=this.inputs.get(n.input);if(n.op==="fired")return this.fired.has(n.input);let i=n.value??!0;switch(n.op){case"==":return e===i;case"!=":return e!==i;case">":return Number(e)>Number(i);case"<":return Number(e)<Number(i);case">=":return Number(e)>=Number(i);case"<=":return Number(e)<=Number(i)}}pick(){let n=this.current.state.id;for(let e of this.sm.transitions)if(!(e.from!==n&&!(e.from==="any"&&e.to!==n))&&!(e.exitTime!==null&&this.progress(this.current)<e.exitTime)&&!(!e.conditions.length&&e.exitTime===null)&&e.conditions.every(i=>this.holds(i)))return e;return null}settle(){for(let n=0;n<8;n++){let e=this.pick();if(!e)break;let i=this.sm.states.find(r=>r.id===e.to);if(!i)break;this.previous=e.duration>0?this.current:null,this.mixDuration=e.duration,this.mixTime=0,this.current={state:i,time:0},this.history.push(i.name)}this.fired.clear()}advance(n){let e=i=>i.time+=n*(i.state.speed||1);return e(this.current),this.previous&&(e(this.previous),this.mixTime+=n,this.mixTime>=this.mixDuration&&(this.previous=null)),this.settle(),!this.isSettled()}isSettled(){if(this.previous)return!1;let n=this.anim(this.current.state);return!n||!n.tracks.length?!0:n.loop==="none"&&this.current.time>=n.duration}evaluate(){let n=s=>{let a=$(this.doc),u=this.anim(s.state);return u&&Vt(a,u,U(u,s.time)),{out:a,a:u}},e=n(this.current);if(!this.previous)return e.out;let i=n(this.previous),r=Math.min(1,this.mixTime/(this.mixDuration||1)),o=new Set([...i.a?.tracks??[],...e.a?.tracks??[]].map(s=>`${s.nodeId}\\0${s.prop}`));for(let s of o){let[a,u]=s.split("\\0"),c=i.out.nodes[a],l=e.out.nodes[a];if(!(!c||!l))try{T(l,u,D(L(c,u),L(l,u),r))}catch{}}return e.out}pointer(n,e){return e?this.dispatch(n,this.chain(e)):!1}hover(n){if(n===this.hovered)return!1;let e=this.chain(this.hovered),i=this.chain(n);return this.hovered=n,this.dispatch("leave",new Set([...e].filter(r=>!i.has(r)))),this.dispatch("enter",new Set([...i].filter(r=>!e.has(r)))),!0}chain(n){let e=new Set;for(let i=n;i;i=this.doc.nodes[i]?.parent??null)e.add(i);return e}dispatch(n,e){let i=!1;for(let r of this.sm.listeners){if(r.event!==n||!e.has(r.nodeId))continue;i=!0;let o=this.sm.inputs.find(s=>s.name===r.input);o&&(r.action==="fire"||o.type==="trigger"?this.fired.add(r.input):r.action==="toggle"?this.inputs.set(r.input,!this.inputs.get(r.input)):this.inputs.set(r.input,o.type==="bool"?!!r.value:Number(r.value??0)))}return i&&this.settle(),i}interactiveNodes(){return new Set(this.sm.listeners.map(n=>n.nodeId))}};var Zt="0.2.0",tt=typeof document<"u"?document.createElement("canvas").getContext("2d"):null;tt&&vt((t,n,e)=>(tt.font=n,tt.measureText(t).width+Math.max(0,t.length-1)*e));function Qt(t){return new Promise((n,e)=>{let i=new Image;i.crossOrigin="anonymous",i.onload=()=>n(i),i.onerror=e,i.src=t})}var _=typeof document<"u"?document.createElement("canvas").getContext("2d"):null;function qt(t,n,e){if(!_)return null;let i=null,r=(o,s)=>{for(let a of o){let u=t.nodes[a];if(!u)continue;let c=s&&u.visible&&u.opacity>0;if(u.type==="group"){r(u.clip?u.children.slice(1):u.children,c);continue}c&&te(t,u,n,e)&&(i=a)}};return r(t.root,!0),i}function te(t,n,e,i){let r=gt(bt(yt(t,n.id)),e,i),o=new Path2D,s=E(n);for(let a of s)a.points.length&&(o.moveTo(a.points[0].x,a.points[0].y),N(a.points,a.closed,(u,c,l,p,y,g)=>o.bezierCurveTo(c,l,p,y,g.x,g.y)),a.closed&&o.closePath());return s.some(a=>a.closed)&&_.isPointInPath(o,r.x,r.y)?!0:(_.lineWidth=Math.max(8,(n.stroke?.width??0)+6),_.isPointInStroke(o,r.x,r.y))}var R=class extends HTMLElement{constructor(){super();m(this,"doc",null);m(this,"machine",null);m(this,"canvas",document.createElement("canvas"));m(this,"ctx",this.canvas.getContext("2d"));m(this,"images",new Map);m(this,"raf",0);m(this,"last",0);m(this,"time",0);m(this,"view",{s:1,x:0,y:0});m(this,"visible",!0);m(this,"dirty",!0);let e=this.attachShadow({mode:"open"});e.innerHTML="<style>:host{display:block;position:relative;contain:content}canvas{display:block;width:100%;height:100%;touch-action:manipulation}</style>",e.appendChild(this.canvas),this.canvas.addEventListener("pointermove",i=>this.onPointer(i,"move")),this.canvas.addEventListener("pointerdown",i=>this.onPointer(i,"down")),this.canvas.addEventListener("pointerup",i=>this.onPointer(i,"up")),this.canvas.addEventListener("pointerleave",()=>this.leave()),new ResizeObserver(()=>this.dirty=!0).observe(this),new IntersectionObserver(([i])=>this.visible=!!i?.isIntersecting).observe(this)}connectedCallback(){!this.style.aspectRatio&&this.doc&&(this.style.aspectRatio=`${this.doc.width} / ${this.doc.height}`),this.tick=this.tick.bind(this),this.raf=requestAnimationFrame(this.tick);let e=this.querySelector(\'script[type="application/anima+json"]\');e&&!this.doc&&this.load(JSON.parse(e.textContent||"{}"))}disconnectedCallback(){cancelAnimationFrame(this.raf)}attributeChangedCallback(e,i,r){e==="src"&&r&&fetch(r).then(o=>o.json()).then(o=>this.load(o),o=>console.error("anima-player:",o)),(e==="state-machine"||e==="animation")&&this.doc&&this.reset(),this.dirty=!0}load(e){this.doc=ot(e),this.style.aspectRatio||(this.style.aspectRatio=`${e.width} / ${e.height}`),St(this.doc,Qt,this.images).then(()=>this.dirty=!0),this.reset(),this.dispatchEvent(new CustomEvent("load",{detail:{name:e.name}}))}reset(){let e=this.doc,i=this.getAttribute("state-machine");this.machine=e.stateMachines?.length&&i!=="none"?new G(e,i||void 0):null,this.time=0,this.dirty=!0}setInput(e,i){this.machine?.setInput(e,i),this.dirty=!0}fire(e){this.machine?.fire(e),this.dirty=!0}get state(){return this.machine?.current.state.name??null}layout(){let e=Math.min(2,window.devicePixelRatio||1),i=this.clientWidth,r=this.clientHeight||this.clientWidth*this.doc.height/this.doc.width;(this.canvas.width!==Math.round(i*e)||this.canvas.height!==Math.round(r*e))&&(this.canvas.width=Math.round(i*e),this.canvas.height=Math.round(r*e));let s=(this.getAttribute("fit")==="cover"?Math.max:Math.min)(i/this.doc.width,r/this.doc.height);return this.view={s,x:(i-this.doc.width*s)/2,y:(r-this.doc.height*s)/2},e}frame(){let e=this.doc;if(this.machine)return this.machine.evaluate();let i=this.getAttribute("animation");return e.animations.length?H(e,this.time,i||void 0):e}tick(e){this.raf=requestAnimationFrame(this.tick);let i=this.last?Math.min(.1,(e-this.last)/1e3):0;if(this.last=e,!this.doc||!this.visible)return;let r=this.hasAttribute("paused"),o=!1;if(r||(this.machine?o=this.machine.advance(i):this.doc.animations.length&&(this.time+=i,o=!0)),!o&&!this.dirty)return;this.dirty=!1;let s=this.layout(),a=this.ctx;a.setTransform(1,0,0,1,0,0),a.clearRect(0,0,this.canvas.width,this.canvas.height),At(a,this.frame(),{scale:this.view.s*s,offsetX:this.view.x*s,offsetY:this.view.y*s,images:this.images,background:!this.hasAttribute("transparent")})}toDoc(e){let i=this.canvas.getBoundingClientRect();return{x:(e.clientX-i.left-this.view.x)/this.view.s,y:(e.clientY-i.top-this.view.y)/this.view.s}}onPointer(e,i){if(!this.machine||!this.doc)return;let r=this.toDoc(e),o=this.machine.evaluate(),s=qt(o,r.x,r.y),a=this.machine.interactiveNodes(),u=c=>{let l=c;for(;l;){if(a.has(l))return!0;l=o.nodes[l]?.parent??null}return!1};if(i==="move"){this.machine.hover(s)&&(this.dirty=!0),this.canvas.style.cursor=u(s)?"pointer":"";return}s&&(this.machine.pointer(i,s),i==="up"&&this.machine.pointer("click",s),this.dirty=!0,this.dispatchEvent(new CustomEvent("statechange",{detail:{state:this.state}})))}leave(){this.machine?.hover(null)&&(this.dirty=!0)}};m(R,"observedAttributes",["src","state-machine","animation","fit","paused"]);typeof customElements<"u"&&!customElements.get("anima-player")&&customElements.define("anima-player",R);return Nt(ee);})();\n'));
+      return write(embedHtml(doc, '/* Kinetra Player 0.2.0. Based on RaveAnima by Dias Zhumagaliyev: https://dias.now. MIT License */\n"use strict";var AnimaPlayer=(()=>{var z=Object.defineProperty;var Pt=Object.getOwnPropertyDescriptor;var Dt=Object.getOwnPropertyNames;var Tt=Object.prototype.hasOwnProperty;var Et=(t,e,n)=>e in t?z(t,e,{enumerable:!0,configurable:!0,writable:!0,value:n}):t[e]=n;var Nt=(t,e)=>{for(var n in e)z(t,n,{get:e[n],enumerable:!0})},It=(t,e,n,i)=>{if(e&&typeof e=="object"||typeof e=="function")for(let r of Dt(e))!Tt.call(t,r)&&r!==n&&z(t,r,{get:()=>e[r],enumerable:!(i=Pt(e,r))||i.enumerable});return t};var Ot=t=>It(z({},"__esModule",{value:!0}),t);var f=(t,e,n)=>Et(t,typeof e!="symbol"?e+"":e,n);var sn={};Nt(sn,{AnimaPlayer:()=>L,PLAYER_VERSION:()=>nn});var jt=/^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;function G(t){return typeof t=="string"&&jt.test(t)}function B(t){if(!G(t))throw new Error(`Invalid colour "${t}", expected #rrggbb or #rrggbbaa`);let e=t.slice(1);e.length<=4&&(e=[...e].map(i=>i+i).join(""));let n=i=>parseInt(e.slice(i,i+2),16);return{r:n(0),g:n(2),b:n(4),a:e.length===8?n(6)/255:1}}function Rt({r:t,g:e,b:n,a:i}){let r=o=>Math.round(Math.min(255,Math.max(0,o))).toString(16).padStart(2,"0");return`#${r(t)}${r(e)}${r(n)}${i>=1?"":r(i*255)}`}function at(t,e,n){let i=B(t),r=B(e);return Rt({r:i.r+(r.r-i.r)*n,g:i.g+(r.g-i.g)*n,b:i.b+(r.b-i.b)*n,a:i.a+(r.a-i.a)*n})}function P(t){let{r:e,g:n,b:i,a:r}=B(t);return`rgba(${e}, ${n}, ${i}, ${r})`}function N(t,e){let n=t;for(let i of e.split(".")){if(n===null||typeof n!="object")return;n=n[i]}return n}function A(t,e,n){let i=e.split("."),r=t;for(let a of i.slice(0,-1)){let s=r[a];if(s===null||typeof s!="object")throw new Error(`Property path "${e}" does not exist`);r=s}let o=i[i.length-1];if(!(o in r))throw new Error(`Property path "${e}" does not exist`);r[o]=n}function ut(t){return Array.isArray(t)&&t.every(e=>e&&typeof e=="object"&&"x"in e&&"outX"in e)}function I(t,e,n){return typeof t=="number"&&typeof e=="number"?t+(e-t)*n:G(t)&&G(e)?at(t,e,Math.min(1,Math.max(0,n))):ut(t)&&ut(e)&&t.length===e.length?t.map((i,r)=>{let o=e[r],a=s=>i[s]+(o[s]-i[s])*n;return{x:a("x"),y:a("y"),inX:a("inX"),inY:a("inY"),outX:a("outX"),outY:a("outY")}}):n>=1?e:t}function O(t){return t.type==="group"?t.children:t.type==="instance"?t.children??[]:[]}var Ft=t=>t.animation!==null||t.delay!==0||t.speed!==1;function S(t,e=null,n,i){let r=Object.values(t.nodes).filter(u=>u.type==="instance"&&!u.children&&(!i||u.id===i));if(!r.length)return t;let o={...t,nodes:{...t.nodes}},a=u=>{if(!u)return;let c=k(u);return c.type==="instance"&&delete c.children,c},s=(u,c,m)=>{u.children=[];let w=c.look(u.source);if(w?.type!=="group"||m.includes(u.source))return;u.clip=w.clip;let x=Yt(u,c),v=(b,M)=>{let p=x.look(b);if(!p)return null;let d=p.type==="group"?p.children:[];p.id=`${u.id}_${b}`,p.parent=M;let g=Object.entries(u.overrides[b]??{});for(let[y,$]of g)try{A(p,y,k($))}catch{}return o.nodes[p.id]=p,n?.set(p.id,{source:b,timed:x.timed,fixed:g.map(([y])=>y)}),p.type==="group"?p.children=d.map(y=>v(y,p.id)).filter(y=>!!y):p.type==="instance"&&s(p,x,[...m,u.source]),p.id};u.children=w.children.map(b=>v(b,u.id)).filter(b=>!!b)},l={look:u=>a(t.nodes[u]),clock:e,timed:!1};for(let u of r){let c=a(u);o.nodes[c.id]=c,s(c,l,[])}return o}function Yt(t,e){if(!Ft(t))return e;let n=e.clock;if(!n)return{...e,timed:!0};let i=t.animation!==null?n.rest.animations.find(s=>s.id===t.animation)??null:null,r=i??n.anim,o=((i?n.wall??n.time:n.time)-t.delay)*t.speed,a=r?j(r,o):0;return{timed:!0,clock:{rest:n.rest,anim:r,time:o},look:s=>{let l=n.rest.nodes[s];if(!l)return;let u=k(l);u.type==="instance"&&delete u.children;for(let c of r?.tracks??[]){if(c.nodeId!==s)continue;let m=R(c.keys,a);if(m!==void 0)try{A(u,c.prop,k(m))}catch{}}return u}}}var F={trimStart:0,trimEnd:1,trimOffset:0},Xt={group:{children:[],clip:!1,component:!1},instance:{source:"",animation:null,delay:0,speed:1,overrides:{}},rect:{width:200,height:200,cornerRadius:0,...F},ellipse:{width:200,height:200,...F},polygon:{radius:100,sides:6,...F},star:{radius:100,innerRadius:50,points:5,...F},path:{points:[],closed:!0,subpaths:[],fillRule:"nonzero",...F},text:{text:"Text",fontFamily:"SF Pro Display",fontSize:64,fontWeight:600,lineHeight:1.2,letterSpacing:0,align:"center"},image:{src:"",width:400,height:300}},Lt={visible:!0,locked:!1,opacity:1,blur:0,shadow:null};function ct(t){t.stateMachines??(t.stateMachines=[]);for(let e of Object.values(t.nodes)){let n=e;for(let[i,r]of Object.entries({...Lt,...Xt[e.type]}))i in n||(n[i]=structuredClone(r))}return t}function lt(t,e){let n=e??t.activeAnimation,i=t.animations.find(r=>r.id===n||r.name===n);if(!i)throw new Error(n?`Animation "${n}" not found`:"Document has no active animation, run anim.new first");return i}function k(t){return structuredClone(t)}var mt={easeIn:[.42,0,1,1],easeOut:[0,0,.58,1],easeInOut:[.42,0,.58,1],backIn:[.36,0,.66,-.56],backOut:[.34,1.56,.64,1],backInOut:[.68,-.6,.32,1.6]},wn=["linear","hold",...Object.keys(mt)];function zt(t){return t==="hold"?null:t==="linear"?[0,0,1,1]:typeof t=="string"?mt[t]:t.cubic}function U(t,e,n){let i=1-n;return 3*i*i*n*t+3*i*n*n*e+n*n*n}function Bt(t,e,n){let i=1-n;return 3*i*i*t+6*i*n*(e-t)+3*n*n*(1-e)}function Gt(t,e,n,i,r){if(r<=0)return 0;if(r>=1)return 1;let o=r;for(let l=0;l<8;l++){let u=U(t,n,o)-r;if(Math.abs(u)<1e-6)return U(e,i,o);let c=Bt(t,n,o);if(Math.abs(c)<1e-6)break;o-=u/c}let a=0,s=1;o=r;for(let l=0;l<40;l++){let u=U(t,n,o);if(Math.abs(u-r)<1e-7)break;u<r?a=o:s=o,o=(a+s)/2}return U(e,i,o)}function ft(t,e){let n=zt(t);return n?t==="linear"?e:Gt(n[0],n[1],n[2],n[3],e):e>=1?1:0}function j(t,e){let n=t.duration;if(n<=0)return 0;if(t.loop==="none")return Math.min(Math.max(e,0),n);if(e>=0&&e<n)return e;if(t.loop==="loop")return(e%n+n)%n;let i=(e%(2*n)+2*n)%(2*n);return i<=n?i:2*n-i}function R(t,e){if(t.length===0)return;let n=t[0];if(e<=n.time)return n.value;for(let i=0;i<t.length-1;i++){let r=t[i],o=t[i+1];if(e<o.time){let a=o.time-r.time,s=a<=0?1:(e-r.time)/a;return I(r.value,o.value,ft(r.ease,s))}}return t[t.length-1].value}function _(t,e,n){let i=k(t);if(t.animations.length===0||n===void 0&&!t.activeAnimation)return S(i,{rest:t,anim:null,time:e});let r=lt(t,n),o=j(r,e);for(let a of r.tracks)_t(i,a,o);return S(i,{rest:t,anim:r,time:r.loop==="pingpong"?e:o})}function _t(t,e,n){let i=t.nodes[e.nodeId];if(!i)return;let r=R(e.keys,n);if(r!==void 0)try{A(i,e.prop,k(r))}catch{}}var bt=[1,0,0,1,0,0];function Ut(t,e){return[t[0]*e[0]+t[2]*e[1],t[1]*e[0]+t[3]*e[1],t[0]*e[2]+t[2]*e[3],t[1]*e[2]+t[3]*e[3],t[0]*e[4]+t[2]*e[5]+t[4],t[1]*e[4]+t[3]*e[5]+t[5]]}function yt(t){let e=t[0]*t[3]-t[1]*t[2];if(Math.abs(e)<1e-12)return[...bt];let n=1/e;return[t[3]*n,-t[1]*n,-t[2]*n,t[0]*n,(t[2]*t[5]-t[3]*t[4])*n,(t[1]*t[4]-t[0]*t[5])*n]}function xt(t,e,n){return{x:t[0]*e+t[2]*n+t[4],y:t[1]*e+t[3]*n+t[5]}}function W(t){let e=t.rotation*Math.PI/180,n=Math.cos(e),i=Math.sin(e),r=n*t.scaleX,o=i*t.scaleX,a=-i*t.scaleY,s=n*t.scaleY;return[r,o,a,s,t.x-r*t.originX-a*t.originY,t.y-o*t.originX-s*t.originY]}function vt(t,e){let n=[],i=t.nodes[e];for(;i;)n.unshift(i),i=i.parent?t.nodes[i.parent]:void 0;return n.reduce((r,o)=>Ut(r,W(o.transform)),[...bt])}var V=.5522847498;function h(t,e,n=0,i=0,r=0,o=0){return{x:t,y:e,inX:n,inY:i,outX:r,outY:o}}function Wt(t){switch(t.type){case"path":return{points:t.points,closed:t.closed};case"ellipse":{let e=t.width/2,n=t.height/2,i=e*V,r=n*V;return{closed:!0,points:[h(0,-n,-i,0,i,0),h(e,0,0,-r,0,r),h(0,n,i,0,-i,0),h(-e,0,0,r,0,-r)]}}case"rect":{let e=t.width/2,n=t.height/2,i=Math.max(0,Math.min(t.cornerRadius,e,n));if(i===0)return{closed:!0,points:[h(-e,-n),h(e,-n),h(e,n),h(-e,n)]};let r=i*V;return{closed:!0,points:[h(-e+i,-n,-r,0,0,0),h(e-i,-n,0,0,r,0),h(e,-n+i,0,-r,0,0),h(e,n-i,0,0,0,r),h(e-i,n,r,0,0,0),h(-e+i,n,0,0,-r,0),h(-e,n-i,0,r,0,0),h(-e,-n+i,0,0,0,-r)]}}case"polygon":{let e=Math.max(3,Math.round(t.sides));return{closed:!0,points:Array.from({length:e},(n,i)=>{let r=-Math.PI/2+i*2*Math.PI/e;return h(Math.cos(r)*t.radius,Math.sin(r)*t.radius)})}}case"star":{let e=Math.max(2,Math.round(t.points));return{closed:!0,points:Array.from({length:e*2},(n,i)=>{let r=-Math.PI/2+i*Math.PI/e,o=i%2===0?t.radius:t.innerRadius;return h(Math.cos(r)*o,Math.sin(r)*o)})}}}}var wt=(t,e,n)=>{let i=Number(/(\\d+(?:\\.\\d+)?)px/.exec(e)?.[1]??16);return t.length*(i*.56+n)};function kt(t){wt=t}function Q(t){return`${t.fontWeight} ${t.fontSize}px ${/[\\s,]/.test(t.fontFamily)&&!t.fontFamily.includes(",")?`"${t.fontFamily}"`:t.fontFamily}`}function q(t){let e=Q(t),n=t.text.split(`\n`),i=t.fontSize*t.lineHeight,r=n.map(s=>wt(s,e,t.letterSpacing)),o=Math.max(0,...r),a=n.length*i;return{width:o,height:a,lines:n.map((s,l)=>({text:s,width:r[l],x:t.align==="left"?-o/2:t.align==="right"?o/2:0,y:-a/2+i*(l+.5)}))}}function ht(t,e){return{closed:!0,points:[h(-t/2,-e/2),h(t/2,-e/2),h(t/2,e/2),h(-t/2,e/2)]}}function Y(t){if(t.type==="group"||t.type==="instance")return[];if(t.type==="image")return[ht(t.width,t.height)];if(t.type==="text"){let n=q(t);return[ht(n.width,n.height)]}let e=Wt(t);return t.type==="path"?[e,...t.subpaths??[]]:[e]}function X(t,e,n){let i=t.length,r=e?i:i-1;for(let o=0;o<r;o++){let a=t[o],s=t[(o+1)%i];n(a,a.x+a.outX,a.y+a.outY,s.x+s.inX,s.y+s.inY,s)}}function pt(t,e,n,i,r){let o=1-r;return o*o*o*t+3*o*o*r*e+3*o*r*r*n+r*r*r*i}function dt(t){let e=[];return X(t.points,t.closed,(n,i,r,o,a,s)=>e.push({x0:n.x,y0:n.y,c1x:i,c1y:r,c2x:o,c2y:a,x1:s.x,y1:s.y})),e}var Z=24;function Ht(t){let e=[0],n=t.x0,i=t.y0,r=0;for(let o=1;o<=Z;o++){let a=o/Z,s=pt(t.x0,t.c1x,t.c2x,t.x1,a),l=pt(t.y0,t.c1y,t.c2y,t.y1,a);r+=Math.hypot(s-n,l-i),e.push(r),n=s,i=l}return e}function gt(t,e){let n=t[t.length-1];if(e<=0||n===0)return 0;if(e>=n)return 1;let i=1;for(;t[i]<e;)i++;let r=t[i-1],o=t[i];return(i-1+(e-r)/(o-r||1))/Z}function Kt(t,e,n){let r=(d=>{let g=1-d,y=g*t.x0+d*t.c1x,$=g*t.y0+d*t.c1y,C=g*t.c1x+d*t.c2x,D=g*t.c1y+d*t.c2y,T=g*t.c2x+d*t.x1,E=g*t.c2y+d*t.y1,it=g*y+d*C,rt=g*$+d*D,ot=g*C+d*T,st=g*D+d*E;return{ax:y,ay:$,cx:T,cy:E,dx:it,dy:rt,ex:ot,ey:st,x:g*it+d*ot,y:g*rt+d*st}})(e),o={x0:r.x,y0:r.y,c1x:r.ex,c1y:r.ey,c2x:r.cx,c2y:r.cy,x1:t.x1,y1:t.y1},a=e>=1?0:(n-e)/(1-e),s=1-a,l=s*o.x0+a*o.c1x,u=s*o.y0+a*o.c1y,c=s*o.c1x+a*o.c2x,m=s*o.c1y+a*o.c2y,w=s*o.c2x+a*o.x1,x=s*o.c2y+a*o.y1,v=s*l+a*c,b=s*u+a*m,M=s*c+a*w,p=s*m+a*x;return{x0:o.x0,y0:o.y0,c1x:l,c1y:u,c2x:v,c2y:b,x1:s*v+a*M,y1:s*b+a*p}}function $t(t,e,n,i){let r=[],o=Math.min(e,n),a=Math.max(e,n);if(a-o>=1-1e-9&&i%1===0)return t.map(dt);if(a-o<=1e-9)return[];o+=i,a+=i;let s=Math.floor(o);o-=s,a-=s;let l=a<=1?[[o,a]]:[[o,1],[0,a-1]];for(let u of t){let c=dt(u),m=c.map(Ht),w=m.map(v=>v[v.length-1]),x=w.reduce((v,b)=>v+b,0);if(x!==0)for(let[v,b]of l){let M=v*x,p=b*x,d=[],g=0;c.forEach((y,$)=>{let C=g,D=g+w[$];if(g=D,D<=M||C>=p)return;let T=gt(m[$],Math.max(0,M-C)),E=gt(m[$],Math.min(w[$],p-C));d.push(T<=0&&E>=1?y:Kt(y,T,E))}),d.length&&r.push(d)}}return r}function H(t,e){switch(e.type){case"none":return null;case"solid":return P(e.color);case"linear":{let n=t.createLinearGradient(e.from.x,e.from.y,e.to.x,e.to.y);for(let i of e.stops)n.addColorStop(Math.min(1,Math.max(0,i.offset)),P(i.color));return n}case"radial":{let n=t.createRadialGradient(e.center.x,e.center.y,0,e.center.x,e.center.y,Math.max(1e-4,e.radius));for(let i of e.stops)n.addColorStop(Math.min(1,Math.max(0,i.offset)),P(i.color));return n}}}function Jt(t,e){let n=t.getTransform?.();return n&&Math.sqrt(Math.abs(n.a*n.d-n.b*n.c))||e}function At(t,e){for(let{points:n,closed:i}of e)n.length&&(t.moveTo(n[0].x,n[0].y),X(n,i,(r,o,a,s,l,u)=>t.bezierCurveTo(o,a,s,l,u.x,u.y)),i&&t.closePath())}function Vt(t,e){for(let n of e){t.moveTo(n[0].x0,n[0].y0);for(let i of n)t.bezierCurveTo(i.c1x,i.c1y,i.c2x,i.c2y,i.x1,i.y1)}}function Zt(t){return"trimStart"in t&&(t.trimStart>0||t.trimEnd<1||(t.trimOffset??0)%1!==0)}function St(t,e,n){e.blur>0&&"filter"in t&&(t.filter=`blur(${e.blur*n}px)`),e.shadow&&(t.shadowColor=P(e.shadow.color),t.shadowBlur=e.shadow.blur*n,t.shadowOffsetX=e.shadow.x*n,t.shadowOffsetY=e.shadow.y*n)}function tt(t){"filter"in t&&(t.filter="none"),t.shadowColor="rgba(0,0,0,0)",t.shadowBlur=0,t.shadowOffsetX=0,t.shadowOffsetY=0}function nt(t,e,n,i,r){if(!n.visible||n.opacity<=0)return;t.save(),t.transform(...W(n.transform));let o=Jt(t,r.scale??1),a=i*Math.min(1,Math.max(0,n.opacity));if(n.type==="group"||n.type==="instance"){let s=O(n);if(n.clip&&s.length>1){let u=e.nodes[s[0]];u&&u.type!=="group"&&u.type!=="instance"&&(t.save(),t.transform(...W(u.transform)),t.beginPath(),At(t,Y(u)),t.restore(),t.clip(u.type==="path"?u.fillRule:"nonzero")),s=s.slice(1)}let l=n.blur>0||n.shadow;for(let u of s){let c=e.nodes[u];c&&(l?(t.save(),St(t,n,o),nt(t,e,c,a,r),t.restore()):nt(t,e,c,a,r))}t.restore();return}if(t.globalAlpha=a,St(t,n,o),n.type==="image"){let s=r.images?.get(n.src);s?t.drawImage(s,-n.width/2,-n.height/2,n.width,n.height):(t.fillStyle="rgba(10,10,11,0.06)",t.fillRect(-n.width/2,-n.height/2,n.width,n.height))}else if(n.type==="text"){let s=q(n);t.font=Q(n),t.textAlign=n.align,t.textBaseline="middle","letterSpacing"in t&&(t.letterSpacing=`${n.letterSpacing}px`);let l=H(t,n.fill),u=n.stroke&&n.stroke.width>0?H(t,n.stroke.paint):null;for(let c of s.lines)l!==null&&(t.fillStyle=l,t.fillText(c.text,c.x,c.y)),u!==null&&n.stroke&&(tt(t),t.strokeStyle=u,t.lineWidth=n.stroke.width,t.lineJoin=n.stroke.join,t.strokeText(c.text,c.x,c.y))}else{let s=Y(n),l=Zt(n),u=s.some(m=>m.closed);t.beginPath(),l?Vt(t,$t(s,n.trimStart,n.trimEnd,n.trimOffset)):At(t,s);let c=H(t,n.fill);if(c!==null&&u&&(t.fillStyle=c,t.fill(n.type==="path"?n.fillRule:"nonzero"),n.shadow&&(tt(t),n.blur>0&&"filter"in t&&(t.filter=`blur(${n.blur*o}px)`))),n.stroke&&n.stroke.width>0){let m=H(t,n.stroke.paint);m!==null&&(t.strokeStyle=m,t.lineWidth=n.stroke.width,t.lineJoin=n.stroke.join,t.lineCap=n.stroke.cap,t.stroke())}}t.restore()}function Mt(t,e,n={}){e=S(e);let i=n.scale??1;t.save(),t.setTransform(i,0,0,i,n.offsetX??0,n.offsetY??0),t.globalAlpha=1,tt(t),n.background!==!1&&(t.fillStyle=P(e.background),t.fillRect(0,0,e.width,e.height));for(let r of e.root){let o=e.nodes[r];o&&nt(t,e,o,1,n)}t.restore()}function Qt(t){return[...new Set(Object.values(t.nodes).flatMap(e=>e.type==="image"&&e.src?[e.src]:[]))]}async function Ct(t,e,n=new Map){return await Promise.all(Qt(t).filter(i=>!n.has(i)).map(async i=>{try{n.set(i,await e(i))}catch{}})),n}function qt(t,e){let n=e?t.stateMachines.find(i=>i.id===e||i.name===e):t.stateMachines[0];if(!n)throw new Error(e?`State machine "${e}" not found`:"Document has no state machine, run sm.new first");return n}function tn(t,e,n,i=1){for(let r of e.tracks){let o=t.nodes[r.nodeId];if(!o)continue;let a=R(r.keys,n);if(a!==void 0)try{A(o,r.prop,i>=1?k(a):I(N(o,r.prop),a,i))}catch{}}}var K=class{constructor(e,n){f(this,"doc",e);f(this,"sm");f(this,"inputs",new Map);f(this,"fired",new Set);f(this,"hovered",null);f(this,"current");f(this,"previous",null);f(this,"mixTime",0);f(this,"wall",0);f(this,"mixDuration",0);f(this,"history",[]);this.sm=qt(e,n);for(let r of this.sm.inputs)this.inputs.set(r.name,r.type==="trigger"?!1:r.value);let i=this.sm.states.find(r=>r.id===this.sm.initial)??this.sm.states[0];if(!i)throw new Error(`State machine "${this.sm.name}" has no states`);this.current={state:i,time:0},this.history.push(i.name),this.settle()}input(e){let n=this.sm.inputs.find(i=>i.name===e);if(!n)throw new Error(`Unknown input "${e}" (inputs: ${this.sm.inputs.map(i=>i.name).join(", ")||"none"})`);return n}setInput(e,n){let i=this.input(e);if(i.type==="trigger")return this.fire(e);this.inputs.set(e,i.type==="bool"?!!n:Number(n)),this.settle()}fire(e){let n=this.input(e);if(n.type!=="trigger")throw new Error(`"${e}" is a ${n.type} input; use setInput`);this.fired.add(e),this.settle()}anim(e){return e.animation?this.doc.animations.find(n=>n.id===e.animation)??null:null}progress(e){let n=this.anim(e.state);return!n||n.duration<=0?1:e.time/n.duration}holds(e){let n=this.inputs.get(e.input);if(e.op==="fired")return this.fired.has(e.input);let i=e.value??!0;switch(e.op){case"==":return n===i;case"!=":return n!==i;case">":return Number(n)>Number(i);case"<":return Number(n)<Number(i);case">=":return Number(n)>=Number(i);case"<=":return Number(n)<=Number(i)}}pick(){let e=this.current.state.id;for(let n of this.sm.transitions)if(!(n.from!==e&&!(n.from==="any"&&n.to!==e))&&!(n.exitTime!==null&&this.progress(this.current)<n.exitTime)&&!(!n.conditions.length&&n.exitTime===null)&&n.conditions.every(i=>this.holds(i)))return n;return null}settle(){for(let e=0;e<8;e++){let n=this.pick();if(!n)break;let i=this.sm.states.find(r=>r.id===n.to);if(!i)break;this.previous=n.duration>0?this.current:null,this.mixDuration=n.duration,this.mixTime=0,this.current={state:i,time:0},this.history.push(i.name)}this.fired.clear()}advance(e){let n=i=>i.time+=e*(i.state.speed||1);return this.wall+=e,n(this.current),this.previous&&(n(this.previous),this.mixTime+=e,this.mixTime>=this.mixDuration&&(this.previous=null)),this.settle(),!this.isSettled()}isSettled(){if(this.previous||Object.values(this.doc.nodes).some(n=>n.type==="instance"&&n.animation!==null))return!1;let e=this.anim(this.current.state);return!e||!e.tracks.length?!0:e.loop==="none"&&this.current.time>=e.duration}evaluate(){let e=s=>{let l=k(this.doc),u=this.anim(s.state);return u&&tn(l,u,j(u,s.time)),{out:l,a:u}},n=e(this.current),i=()=>S(n.out,{rest:this.doc,anim:n.a,time:this.current.time,wall:this.wall});if(!this.previous)return i();let r=e(this.previous),o=Math.min(1,this.mixTime/(this.mixDuration||1)),a=new Set([...r.a?.tracks??[],...n.a?.tracks??[]].map(s=>`${s.nodeId}\\0${s.prop}`));for(let s of a){let[l,u]=s.split("\\0"),c=r.out.nodes[l],m=n.out.nodes[l];if(!(!c||!m))try{A(m,u,I(N(c,u),N(m,u),o))}catch{}}return i()}pointer(e,n){return n?this.dispatch(e,this.chain(n)):!1}hover(e){if(e===this.hovered)return!1;let n=this.chain(this.hovered),i=this.chain(e);return this.hovered=e,this.dispatch("leave",new Set([...n].filter(r=>!i.has(r)))),this.dispatch("enter",new Set([...i].filter(r=>!n.has(r)))),!0}chain(e){let n=new Set;for(let i=e;i;i=this.doc.nodes[i]?.parent??null)n.add(i);return n}dispatch(e,n){let i=!1;for(let r of this.sm.listeners){if(r.event!==e||!n.has(r.nodeId))continue;i=!0;let o=this.sm.inputs.find(a=>a.name===r.input);o&&(r.action==="fire"||o.type==="trigger"?this.fired.add(r.input):r.action==="toggle"?this.inputs.set(r.input,!this.inputs.get(r.input)):this.inputs.set(r.input,o.type==="bool"?!!r.value:Number(r.value??0)))}return i&&this.settle(),i}interactiveNodes(){return new Set(this.sm.listeners.map(e=>e.nodeId))}};var nn="0.2.0",et=typeof document<"u"?document.createElement("canvas").getContext("2d"):null;et&&kt((t,e,n)=>(et.font=e,et.measureText(t).width+Math.max(0,t.length-1)*n));function en(t){return new Promise((e,n)=>{let i=new Image;i.crossOrigin="anonymous",i.onload=()=>e(i),i.onerror=n,i.src=t})}var J=typeof document<"u"?document.createElement("canvas").getContext("2d"):null;function rn(t,e,n){if(!J)return null;let i=null,r=(o,a,s)=>{for(let l of o){let u=t.nodes[l];if(!u)continue;let c=a&&u.visible&&u.opacity>0;if(u.type==="group"||u.type==="instance"){let m=O(u);r(u.clip?m.slice(1):m,c,s??(u.type==="instance"?l:null));continue}c&&on(t,u,e,n)&&(i=s??l)}};return r(t.root,!0,null),i}function on(t,e,n,i){let r=xt(yt(vt(t,e.id)),n,i),o=new Path2D,a=Y(e);for(let s of a)s.points.length&&(o.moveTo(s.points[0].x,s.points[0].y),X(s.points,s.closed,(l,u,c,m,w,x)=>o.bezierCurveTo(u,c,m,w,x.x,x.y)),s.closed&&o.closePath());return a.some(s=>s.closed)&&J.isPointInPath(o,r.x,r.y)?!0:(J.lineWidth=Math.max(8,(e.stroke?.width??0)+6),J.isPointInStroke(o,r.x,r.y))}var L=class extends HTMLElement{constructor(){super();f(this,"doc",null);f(this,"machine",null);f(this,"canvas",document.createElement("canvas"));f(this,"ctx",this.canvas.getContext("2d"));f(this,"images",new Map);f(this,"raf",0);f(this,"last",0);f(this,"time",0);f(this,"view",{s:1,x:0,y:0});f(this,"visible",!0);f(this,"dirty",!0);let n=this.attachShadow({mode:"open"});n.innerHTML="<style>:host{display:block;position:relative;contain:content}canvas{display:block;width:100%;height:100%;touch-action:manipulation}</style>",n.appendChild(this.canvas),this.canvas.addEventListener("pointermove",i=>this.onPointer(i,"move")),this.canvas.addEventListener("pointerdown",i=>this.onPointer(i,"down")),this.canvas.addEventListener("pointerup",i=>this.onPointer(i,"up")),this.canvas.addEventListener("pointerleave",()=>this.leave()),new ResizeObserver(()=>this.dirty=!0).observe(this),new IntersectionObserver(([i])=>this.visible=!!i?.isIntersecting).observe(this)}connectedCallback(){!this.style.aspectRatio&&this.doc&&(this.style.aspectRatio=`${this.doc.width} / ${this.doc.height}`),this.tick=this.tick.bind(this),this.raf=requestAnimationFrame(this.tick);let n=this.querySelector(\'script[type="application/anima+json"]\');n&&!this.doc&&this.load(JSON.parse(n.textContent||"{}"))}disconnectedCallback(){cancelAnimationFrame(this.raf)}attributeChangedCallback(n,i,r){n==="src"&&r&&fetch(r).then(o=>o.json()).then(o=>this.load(o),o=>console.error("anima-player:",o)),(n==="state-machine"||n==="animation")&&this.doc&&this.reset(),this.dirty=!0}load(n){this.doc=ct(n),this.style.aspectRatio||(this.style.aspectRatio=`${n.width} / ${n.height}`),Ct(this.doc,en,this.images).then(()=>this.dirty=!0),this.reset(),this.dispatchEvent(new CustomEvent("load",{detail:{name:n.name}}))}reset(){let n=this.doc,i=this.getAttribute("state-machine");this.machine=n.stateMachines?.length&&i!=="none"?new K(n,i||void 0):null,this.time=0,this.dirty=!0}setInput(n,i){this.machine?.setInput(n,i),this.dirty=!0}fire(n){this.machine?.fire(n),this.dirty=!0}get state(){return this.machine?.current.state.name??null}layout(){let n=Math.min(2,window.devicePixelRatio||1),i=this.clientWidth,r=this.clientHeight||this.clientWidth*this.doc.height/this.doc.width;(this.canvas.width!==Math.round(i*n)||this.canvas.height!==Math.round(r*n))&&(this.canvas.width=Math.round(i*n),this.canvas.height=Math.round(r*n));let a=(this.getAttribute("fit")==="cover"?Math.max:Math.min)(i/this.doc.width,r/this.doc.height);return this.view={s:a,x:(i-this.doc.width*a)/2,y:(r-this.doc.height*a)/2},n}frame(){let n=this.doc;if(this.machine)return this.machine.evaluate();let i=this.getAttribute("animation");return _(n,this.time,i||void 0)}tick(n){this.raf=requestAnimationFrame(this.tick);let i=this.last?Math.min(.1,(n-this.last)/1e3):0;if(this.last=n,!this.doc||!this.visible)return;let r=this.hasAttribute("paused"),o=!1;if(r||(this.machine?o=this.machine.advance(i):this.doc.animations.length&&(this.time+=i,o=!0)),!o&&!this.dirty)return;this.dirty=!1;let a=this.layout(),s=this.ctx;s.setTransform(1,0,0,1,0,0),s.clearRect(0,0,this.canvas.width,this.canvas.height),Mt(s,this.frame(),{scale:this.view.s*a,offsetX:this.view.x*a,offsetY:this.view.y*a,images:this.images,background:!this.hasAttribute("transparent")})}toDoc(n){let i=this.canvas.getBoundingClientRect();return{x:(n.clientX-i.left-this.view.x)/this.view.s,y:(n.clientY-i.top-this.view.y)/this.view.s}}onPointer(n,i){if(!this.machine||!this.doc)return;let r=this.toDoc(n),o=this.machine.evaluate(),a=rn(o,r.x,r.y),s=this.machine.interactiveNodes(),l=u=>{let c=u;for(;c;){if(s.has(c))return!0;c=o.nodes[c]?.parent??null}return!1};if(i==="move"){this.machine.hover(a)&&(this.dirty=!0),this.canvas.style.cursor=l(a)?"pointer":"";return}a&&(this.machine.pointer(i,a),i==="up"&&this.machine.pointer("click",a),this.dirty=!0,this.dispatchEvent(new CustomEvent("statechange",{detail:{state:this.state}})))}leave(){this.machine?.hover(null)&&(this.dirty=!0)}};f(L,"observedAttributes",["src","state-machine","animation","fit","paused"]);typeof customElements<"u"&&!customElements.get("anima-player")&&customElements.define("anima-player",L);return Ot(sn);})();\n'));
     case "png":
       return write(await renderPng(doc, { time: opts.time, animation: opts.animation, scale: opts.scale }));
     default: {
@@ -37994,13 +38394,13 @@ var zodToJsonSchema = (schema, options) => {
     }, true) ?? parseAnyDef(refs)
   }), {}) : void 0;
   const name = typeof options === "string" ? options : options?.nameStrategy === "title" ? void 0 : options?.name;
-  const main2 = parseDef(schema._def, name === void 0 ? refs : {
+  const main3 = parseDef(schema._def, name === void 0 ? refs : {
     ...refs,
     currentPath: [...refs.basePath, refs.definitionPath, name]
   }, false) ?? parseAnyDef(refs);
   const title = typeof options === "object" && options.name !== void 0 && options.nameStrategy === "title" ? options.name : void 0;
   if (title !== void 0) {
-    main2.title = title;
+    main3.title = title;
   }
   if (refs.flags.hasReferencedOpenAiAnyType) {
     if (!definitions) {
@@ -38021,9 +38421,9 @@ var zodToJsonSchema = (schema, options) => {
     }
   }
   const combined = name === void 0 ? definitions ? {
-    ...main2,
+    ...main3,
     [refs.definitionPath]: definitions
-  } : main2 : {
+  } : main3 : {
     $ref: [
       ...refs.$refStrategy === "relative" ? [] : refs.basePath,
       refs.definitionPath,
@@ -38031,7 +38431,7 @@ var zodToJsonSchema = (schema, options) => {
     ].join("/"),
     [refs.definitionPath]: {
       ...definitions,
-      [name]: main2
+      [name]: main3
     }
   };
   if (refs.target === "jsonSchema7") {
@@ -40962,7 +41362,7 @@ function parseJson(s, what) {
 function print(v) {
   process.stdout.write((typeof v === "string" ? v : JSON.stringify(v, null, 2)) + "\n");
 }
-async function main(argv = process.argv.slice(2)) {
+async function main2(argv = process.argv.slice(2)) {
   const { values: o, positionals: pos } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -41050,7 +41450,7 @@ ${ATTRIBUTION}`);
 }
 
 // src/bin.ts
-main().catch((e) => {
+main2().catch((e) => {
   process.stderr.write(`kinetra: ${e.message}
 `);
   process.exit(1);

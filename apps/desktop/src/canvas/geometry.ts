@@ -1,4 +1,4 @@
-import { apply, forEachSegment, invert, localMatrix, multiply, nodeContours, worldMatrix, type AnimaDocument, type AnimaNode, type Mat } from "@kinetra/core";
+import { apply, childrenOf, forEachSegment, invert, localMatrix, multiply, nodeContours, worldMatrix, type AnimaDocument, type AnimaNode, type Mat } from "@kinetra/core";
 
 export interface View {
   zoom: number;
@@ -24,8 +24,8 @@ export function deltaToParent(doc: AnimaDocument, node: AnimaNode, dx: number, d
 export function traceNode(ctx: CanvasRenderingContext2D, doc: AnimaDocument, id: string, view: Mat) {
   const node = doc.nodes[id];
   if (!node || !node.visible) return;
-  if (node.type === "group") {
-    for (const c of node.children) traceNode(ctx, doc, c, view);
+  if (node.type === "group" || node.type === "instance") {
+    for (const c of childrenOf(node)) traceNode(ctx, doc, c, view);
     return;
   }
   const m = multiply(view, worldMatrix(doc, id));
@@ -45,7 +45,7 @@ export function traceNode(ctx: CanvasRenderingContext2D, doc: AnimaDocument, id:
 
 /** Tight local-space bounds of a shape's contour (before its transform). */
 export function localBounds(node: AnimaNode) {
-  if (node.type === "group") return null;
+  if (node.type === "group" || node.type === "instance") return null;
   const contours = nodeContours(node).filter((c) => c.points.length);
   if (!contours.length) return null;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -72,6 +72,8 @@ const probe = typeof document !== "undefined" ? document.createElement("canvas")
 /** Is the world point inside the node's fill (or near its stroke)? */
 export function hitNode(doc: AnimaDocument, node: AnimaNode, wx: number, wy: number, tolerance: number): boolean {
   if (!probe || node.type === "group" || !node.visible) return false;
+  // An instance is one object: hitting any layer inside hits it.
+  if (node.type === "instance") return childrenOf(node).some((c) => hitDeep(doc, c, wx, wy, tolerance));
   const inv = invert(worldMatrix(doc, node.id));
   const l = apply(inv, wx, wy);
   const contours = nodeContours(node).filter((c) => c.points.length > 1);
@@ -90,6 +92,12 @@ export function hitNode(doc: AnimaDocument, node: AnimaNode, wx: number, wy: num
   const scale = Math.hypot(inv[0], inv[1]) || 1;
   probe.lineWidth = (node.stroke?.width ?? 0) + tolerance * scale * 2;
   return probe.isPointInStroke(p, l.x, l.y) || (closed && node.fill.type === "none" && !node.stroke && probe.isPointInPath(p, l.x, l.y));
+}
+
+function hitDeep(doc: AnimaDocument, id: string, wx: number, wy: number, tolerance: number): boolean {
+  const n = doc.nodes[id];
+  if (!n?.visible) return false;
+  return n.type === "group" ? n.children.some((c) => hitDeep(doc, c, wx, wy, tolerance)) : hitNode(doc, n, wx, wy, tolerance);
 }
 
 /** World position of a normalised point (u, v in 0..1) of the node's local bounds. */

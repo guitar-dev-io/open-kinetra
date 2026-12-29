@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { createEditor, evaluate, getProp, loadImages, setTextMeasurer, StateMachineRuntime, type AnimaDocument, type NodePatchInput } from "@kinetra/core";
+import { createEditor, evaluate, getProp, loadImages, resolveInstances, setTextMeasurer, StateMachineRuntime, type AnimaDocument, type NodePatchInput } from "@kinetra/core";
 
 export type Tool = "select" | "rect" | "ellipse" | "polygon" | "star" | "pen" | "text" | "hand" | "zoom";
 export type Mode = "design" | "animate";
@@ -188,7 +188,7 @@ let viewCache: { v: number; doc: AnimaDocument } | null = null;
 export function viewDoc(): AnimaDocument {
   if (viewCache && viewCache.v === version) return viewCache.doc;
   const d = editor.doc;
-  const doc = ui.smPreview && smRuntime ? smRuntime.evaluate() : ui.mode === "animate" && d.activeAnimation ? evaluate(d, editor.state.time) : d;
+  const doc = ui.smPreview && smRuntime ? smRuntime.evaluate() : ui.mode === "animate" && d.activeAnimation ? evaluate(d, editor.state.time) : resolveInstances(d);
   viewCache = { v: version, doc };
   return doc;
 }
@@ -215,7 +215,9 @@ export function patchFor(nodeId: string, prop: string, value: unknown): NodePatc
  * (adding a 0s key with the rest value first so the motion starts from the design).
  */
 export function editProp(nodeId: string, prop: string, value: unknown, historyKey?: string) {
-  if (ui.mode === "animate" && editor.doc.activeAnimation) {
+  // Instance timing is a setting, not something that moves.
+  const fixed = prop === "delay" || prop === "speed";
+  if (ui.mode === "animate" && editor.doc.activeAnimation && !fixed) {
     const t = +editor.state.time.toFixed(4);
     const anim = editor.doc.animations.find((a) => a.id === editor.doc.activeAnimation)!;
     const hasTrack = anim.tracks.some((tr) => tr.nodeId === nodeId && tr.prop === prop);

@@ -16,6 +16,10 @@ export interface Fragment {
   roots: string[];
   nodes: Record<string, AnimaNode>;
   tracks: Record<string, Track[]>;
+  /** Mains the nodes refer to but do not contain; `nodes` holds them too. Pasted only where they are missing. */
+  mains?: string[];
+  /** Names of the animations instances play, by id. */
+  animations?: Record<string, string>;
 }
 
 function collect(doc: AnimaDocument, ids: string[]): Fragment {
@@ -35,26 +39,56 @@ function collect(doc: AnimaDocument, ids: string[]): Fragment {
     return true;
   });
   roots.forEach(walk);
+  const mains: string[] = [];
+  for (let again = true; again; ) {
+    again = false;
+    for (const n of Object.values(nodes))
+      if (n.type === "instance" && !nodes[n.source] && doc.nodes[n.source]) {
+        mains.push(n.source);
+        walk(n.source);
+        again = true;
+      }
+  }
   const tracks: Fragment["tracks"] = {};
   for (const a of doc.animations) {
     const ts = a.tracks.filter((t) => t.nodeId in nodes).map((t) => clone(t));
     if (ts.length) tracks[a.name] = ts;
   }
-  return { format: "anima-fragment", roots, nodes, tracks };
+  return { format: "anima-fragment", roots, nodes, tracks, mains, animations: Object.fromEntries(doc.animations.map((a) => [a.id, a.name])) };
 }
 
 /** Insert a fragment with fresh ids. Tracks go to animations with the same name, else the active one. */
 function paste(doc: AnimaDocument, frag: Fragment, parent: string | null, dx: number, dy: number): string[] {
   const map = new Map<string, string>();
+  // Link instances to the main they came from when this document has it, otherwise bring the main along.
+  const here = (id: string) => {
+    const a = doc.nodes[id], b = frag.nodes[id];
+    return a?.type === "group" && a.component && a.name === b?.name;
+  };
+  const needed = new Set(Object.values(frag.nodes).flatMap((n) => (n.type === "instance" && !here(n.source) ? [n.source] : [])));
   for (const id of Object.keys(frag.nodes)) map.set(id, nextId(doc, "n"));
   const add = (oldId: string, par: string | null) => {
     const n = clone(frag.nodes[oldId]!);
     n.id = map.get(oldId)!;
     const kids = n.type === "group" ? n.children : [];
-    if (n.type === "group") n.children = [];
+    if (n.type === "group") {
+      n.children = [];
+      n.component = needed.has(oldId);
+    }
+    if (n.type === "instance") {
+      if (needed.has(n.source)) n.source = map.get(n.source) ?? n.source;
+      n.overrides = Object.fromEntries(Object.entries(n.overrides).map(([k, v]) => [needed.has((frag.nodes[oldId] as typeof n).source) ? (map.get(k) ?? k) : k, v]));
+      const name = n.animation && frag.animations?.[n.animation];
+      n.animation = doc.animations.find((a) => a.name === name)?.id ?? null;
+    }
     insertNode(doc, n, par);
     for (const k of kids) if (frag.nodes[k]) add(k, n.id);
   };
+  for (const m of frag.mains ?? [])
+    if (needed.has(m)) {
+      add(m, null);
+      doc.nodes[map.get(m)!]!.visible = false; // only its instances were copied
+    }
   for (const r of frag.roots) {
     add(r, parent);
     const n = doc.nodes[map.get(r)!]!;
@@ -67,7 +101,7 @@ function paste(doc: AnimaDocument, frag: Fragment, parent: string | null, dx: nu
     if (!anim) continue;
     for (const t of tracks) {
       const nodeId = map.get(t.nodeId);
-      if (!nodeId) continue;
+      if (!nodeId || !doc.nodes[nodeId]) continue;
       const keys = t.keys.map((k) => {
         const isX = t.prop === "transform.x" && frag.roots.includes(t.nodeId);
         const isY = t.prop === "transform.y" && frag.roots.includes(t.nodeId);

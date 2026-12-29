@@ -1,3 +1,4 @@
+import { childrenOf, resolveInstances } from "./instances.js";
 import type { AnimaDocument, AnimaNode, Contour, PathPoint, ShapeNode, TextNode, Transform } from "./types.js";
 
 /** 2D affine matrix [a, b, c, d, e, f], same layout as Canvas setTransform and SVG matrix(). */
@@ -157,7 +158,7 @@ function rectContour(w: number, h: number): Contour {
 
 /** Every contour of a node in local coordinates. Text and images give their box; groups give none. */
 export function nodeContours(node: AnimaNode): Contour[] {
-  if (node.type === "group") return [];
+  if (node.type === "group" || node.type === "instance") return [];
   if (node.type === "image") return [rectContour(node.width, node.height)];
   if (node.type === "text") {
     const l = textLayout(node);
@@ -208,6 +209,7 @@ function cubicAt(p0: number, p1: number, p2: number, p3: number, t: number): num
 export function nodeBounds(doc: AnimaDocument, id: string): Bounds | null {
   const node = doc.nodes[id];
   if (!node) return null;
+  if (node.type === "instance" && !node.children) return nodeBounds(resolveInstances(doc, null, undefined, id), id);
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -218,8 +220,8 @@ export function nodeBounds(doc: AnimaDocument, id: string): Bounds | null {
     maxX = Math.max(maxX, x);
     maxY = Math.max(maxY, y);
   };
-  if (node.type === "group") {
-    for (const c of node.children) {
+  if (node.type === "group" || node.type === "instance") {
+    for (const c of childrenOf(node)) {
       const b = nodeBounds(doc, c);
       if (b) {
         add(b.x, b.y);

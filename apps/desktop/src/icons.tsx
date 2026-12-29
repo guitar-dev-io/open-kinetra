@@ -48,6 +48,7 @@ const P: Record<string, string> = {
   alignStart: "M4 3.75v16.5M7.5 6.75h12v3.75h-12ZM7.5 13.5H15v3.75H7.5Z",
   alignMid: "M12 3.75v3m0 3.75v3m0 3.75v3M6 6.75h12v3.75H6ZM8.25 13.5h7.5v3.75h-7.5Z",
   alignEnd: "M20 3.75v16.5M4.5 6.75h12v3.75h-12ZM9 13.5h7.5v3.75H9Z",
+  component: "m21 7.5-9-5.25L3 7.5m18 0-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9",
   distribute: "M4 3.75v16.5M20 3.75v16.5M9 7.5h6v9H9Z",
 };
 
@@ -88,4 +89,4 @@ export function Diamond() {
   );
 }
 
-export const NODE_ICON: Record<string, IconName> = { group: "group", rect: "rect", ellipse: "ellipse", polygon: "polygon", star: "star", path: "path", text: "text", image: "photo" };
+export const NODE_ICON: Record<string, IconName> = { group: "group", instance: "component", rect: "rect", ellipse: "ellipse", polygon: "polygon", star: "star", path: "path", text: "text", image: "photo" };

@@ -1,5 +1,6 @@
 import { localTime, sampleTrack } from "./animation.js";
 import { clone } from "./doc.js";
+import { resolveInstances } from "./instances.js";
 import { getProp, interpolate, setProp } from "./props.js";
 import type { AnimaDocument, Animation, SmCondition, SmListener, SmState, SmTransition, StateMachine } from "./types.js";
 
@@ -49,6 +50,8 @@ export class StateMachineRuntime {
   current: Playing;
   previous: Playing | null = null;
   private mixTime = 0;
+  /** Seconds since the machine started: instances that play their own animation ignore state changes. */
+  private wall = 0;
   private mixDuration = 0;
   /** Names of states entered, oldest first (for agents and tests). */
   readonly history: string[] = [];
@@ -141,6 +144,7 @@ export class StateMachineRuntime {
   /** Advance by dt seconds. Returns true while something is still moving. */
   advance(dt: number): boolean {
     const step = (p: Playing) => (p.time += dt * (p.state.speed || 1));
+    this.wall += dt;
     step(this.current);
     if (this.previous) {
       step(this.previous);
@@ -154,6 +158,7 @@ export class StateMachineRuntime {
   /** Nothing animates until an input changes: rest state, or a one-shot animation that has ended. */
   isSettled(): boolean {
     if (this.previous) return false;
+    if (Object.values(this.doc.nodes).some((n) => n.type === "instance" && n.animation !== null)) return false;
     const a = this.anim(this.current.state);
     if (!a || !a.tracks.length) return true;
     return a.loop === "none" && this.current.time >= a.duration;
@@ -168,7 +173,8 @@ export class StateMachineRuntime {
       return { out, a };
     };
     const cur = pose(this.current);
-    if (!this.previous) return cur.out;
+    const finish = () => resolveInstances(cur.out, { rest: this.doc, anim: cur.a, time: this.current.time, wall: this.wall });
+    if (!this.previous) return finish();
     // Crossfade: both poses start from the rest pose, so a state without animation blends back to it.
     const prev = pose(this.previous);
     const w = Math.min(1, this.mixTime / (this.mixDuration || 1));
@@ -183,7 +189,7 @@ export class StateMachineRuntime {
         /* property missing */
       }
     }
-    return cur.out;
+    return finish();
   }
 
   /** Feed a pointer event for a node (and its ancestors, so listeners on groups fire too). */

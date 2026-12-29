@@ -3,6 +3,7 @@
 import { evaluate } from "../../core/src/animation.js";
 import { migrateDocument } from "../../core/src/doc.js";
 import { apply, forEachSegment, invert, nodeContours, setTextMeasurer, worldMatrix } from "../../core/src/geometry.js";
+import { childrenOf } from "../../core/src/instances.js";
 import { loadImages, renderDocument, type Ctx2D } from "../../core/src/render.js";
 import { StateMachineRuntime } from "../../core/src/statemachine.js";
 import type { AnimaDocument, AnimaNode } from "../../core/src/types.js";
@@ -32,19 +33,21 @@ const hitCtx = typeof document !== "undefined" ? document.createElement("canvas"
 function hitTest(doc: AnimaDocument, x: number, y: number): string | null {
   if (!hitCtx) return null;
   let hit: string | null = null;
-  const visit = (ids: string[], visible: boolean) => {
+  // Layers inside an instance count as the instance: listeners live on nodes of the document.
+  const visit = (ids: string[], visible: boolean, owner: string | null) => {
     for (const id of ids) {
       const n = doc.nodes[id];
       if (!n) continue;
       const vis = visible && n.visible && n.opacity > 0;
-      if (n.type === "group") {
-        visit(n.clip ? n.children.slice(1) : n.children, vis);
+      if (n.type === "group" || n.type === "instance") {
+        const kids = childrenOf(n);
+        visit(n.clip ? kids.slice(1) : kids, vis, owner ?? (n.type === "instance" ? id : null));
         continue;
       }
-      if (vis && inside(doc, n, x, y)) hit = id;
+      if (vis && inside(doc, n, x, y)) hit = owner ?? id;
     }
   };
-  visit(doc.root, true);
+  visit(doc.root, true, null);
   return hit;
 }
 
@@ -158,7 +161,7 @@ export class AnimaPlayer extends HTMLElement {
     const doc = this.doc!;
     if (this.machine) return this.machine.evaluate();
     const anim = this.getAttribute("animation");
-    return doc.animations.length ? evaluate(doc, this.time, anim || undefined) : doc;
+    return evaluate(doc, this.time, anim || undefined);
   }
 
   private tick(now: number) {

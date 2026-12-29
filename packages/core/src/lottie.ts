@@ -1,6 +1,7 @@
-import { sampleTrack } from "./animation.js";
+import { evaluate, sampleTrack } from "./animation.js";
 import { parseColor } from "./color.js";
 import { getAnimation } from "./doc.js";
+import { flattenInstances } from "./instances.js";
 import { apply, localMatrix, multiply, nodeContours } from "./geometry.js";
 import { easeToCubic } from "./easing.js";
 import type { AnimaDocument, AnimaNode, Animation, Paint, PathPoint, Track } from "./types.js";
@@ -290,7 +291,7 @@ function layerEffects(node: AnimaNode): Json[] | undefined {
 function layerMask(ctx: Ctx, doc: AnimaDocument, node: AnimaNode): Json[] | undefined {
   if (node.type !== "group" || !node.clip || node.children.length < 2) return undefined;
   const mask = doc.nodes[node.children[0]!];
-  if (!mask || mask.type === "group") return undefined;
+  if (!mask || mask.type === "group" || mask.type === "instance") return undefined;
   if (["transform.x", "transform.y", "transform.rotation", "transform.scaleX", "transform.scaleY"].some((p) => trackFor(ctx, node.id, p) || trackFor(ctx, mask.id, p)))
     ctx.warnings.push(`"${node.name}": the clip mask is exported at its rest position`);
   const m = multiply(localMatrix(node.transform), localMatrix(mask.transform));
@@ -316,7 +317,11 @@ function layerMask(ctx: Ctx, doc: AnimaDocument, node: AnimaNode): Json[] | unde
 const IDENTITY_KS = { o: { a: 0, k: 100 }, r: { a: 0, k: 0 }, p: { a: 0, k: [0, 0, 0] }, a: { a: 0, k: [0, 0, 0] }, s: { a: 0, k: [100, 100, 100] } };
 
 export function exportLottie(doc: AnimaDocument, animId?: string | null, warnings: string[] = []): Json {
-  const anim = doc.animations.length && (animId || doc.activeAnimation) ? getAnimation(doc, animId) : null;
+  const source = doc;
+  let anim = doc.animations.length && (animId || doc.activeAnimation) ? getAnimation(doc, animId) : null;
+  // Lottie shape layers have no nested references: write every instance out as real shapes.
+  doc = flattenInstances(doc, anim ? [anim] : [], (t, a) => evaluate(source, t, a.id));
+  anim = anim && doc.animations.find((a) => a.id === anim!.id)!;
   const duration = anim?.duration ?? 1;
   const frames = Math.max(1, Math.round(duration * doc.fps));
   const ctx: Ctx = { anim, fps: doc.fps, frames, warnings };

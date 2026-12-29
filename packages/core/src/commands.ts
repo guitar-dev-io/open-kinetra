@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { evaluate, upsertKey } from "./animation.js";
-import { clone, createDocument, defaultStroke, getAnimation, migrateDocument, getNode, insertNode, isAncestor, makeNode, nextId, removeNode, siblingsOf, walkNodes } from "./doc.js";
+import { clone, createDocument, defaultStroke, detachInstancesOf, getAnimation, migrateDocument, getNode, insertNode, isAncestor, makeNode, nextId, removeNode, siblingsOf, walkNodes } from "./doc.js";
 import { defineCommand, type CommandDef } from "./editor.js";
 import { apply, invert, localMatrix, multiply, nodeBounds, worldMatrix, type Mat } from "./geometry.js";
+import { assertNoCycle } from "./instances.js";
 import { exportLottie } from "./lottie.js";
 import { ANIMATABLE_PROPS, getProp } from "./props.js";
 import { exportSvg } from "./render.js";
@@ -15,6 +16,7 @@ const Time = z.number().finite().min(0);
 const TRIM_FIELDS = ["trimStart", "trimEnd", "trimOffset"];
 export const TYPE_FIELDS: Record<string, string[]> = {
   group: ["clip"],
+  instance: ["source", "animation", "delay", "speed"],
   rect: ["width", "height", "cornerRadius", ...TRIM_FIELDS],
   ellipse: ["width", "height", ...TRIM_FIELDS],
   polygon: ["radius", "sides", ...TRIM_FIELDS],
@@ -46,6 +48,15 @@ export function applyPatch(node: AnimaNode, patch: z.output<typeof NodePatch>): 
   }
 }
 
+/** References an instance holds must exist; animations may be given by name. */
+export function checkInstance(doc: AnimaDocument, n: AnimaNode): void {
+  if (n.type !== "instance") return;
+  const main = doc.nodes[n.source];
+  if (main?.type !== "group" || !main.component) throw new Error(`source: "${n.source}" is not a component. Use an id from component.list, or run component.create first`);
+  if (n.animation !== null) n.animation = getAnimation(doc, n.animation).id;
+  assertNoCycle(doc, n.id);
+}
+
 function summary(doc: AnimaDocument) {
   const tree: unknown[] = [];
   walkNodes(doc, (n, depth) => {
@@ -56,6 +67,7 @@ function summary(doc: AnimaDocument) {
       name: n.name,
       depth,
       parent: n.parent,
+      ...(n.type === "group" && n.component ? { component: true } : n.type === "instance" ? { source: n.source } : {}),
       visible: n.visible,
       bounds: b && { x: +b.x.toFixed(1), y: +b.y.toFixed(1), width: +b.width.toFixed(1), height: +b.height.toFixed(1) },
     });
@@ -92,7 +104,10 @@ function copySubtree(doc: AnimaDocument, id: string, parent: string | null, inde
     const n = clone(src);
     n.id = nextId(doc, "n");
     map.set(srcId, n.id);
-    if (n.type === "group") n.children = [];
+    if (n.type === "group") {
+      n.children = [];
+      n.component = false; // a copy of a main is a plain group; component.place makes linked copies
+    }
     insertNode(doc, n, par, idx);
     if (src.type === "group") for (const c of src.children) copy(c, n.id);
   };
@@ -198,6 +213,7 @@ export const coreCommands: CommandDef[] = [
     run: ({ doc }, p) => {
       const n = getNode(doc, p.id);
       applyPatch(n, p.props);
+      checkInstance(doc, n);
       return { id: n.id, node: n };
     },
   }),
@@ -208,7 +224,10 @@ export const coreCommands: CommandDef[] = [
     params: z.object({ ids: z.array(Id).min(1), props: NodePatch }),
     mutates: true,
     run: ({ doc }, p) => {
-      for (const id of p.ids) applyPatch(getNode(doc, id), p.props);
+      for (const id of p.ids) {
+        applyPatch(getNode(doc, id), p.props);
+        checkInstance(doc, getNode(doc, id));
+      }
       return { ids: p.ids };
     },
   }),
@@ -223,7 +242,7 @@ export const coreCommands: CommandDef[] = [
   defineCommand({
     id: "node.delete",
     title: "Delete",
-    description: "Delete nodes (with their children and animation tracks).",
+    description: "Delete nodes (with their children and animation tracks). Instances of a deleted component stay as plain groups.",
     params: z.object({ ids: z.array(Id).min(1) }),
     mutates: true,
     run: ({ doc }, p) => {
@@ -318,6 +337,7 @@ export const coreCommands: CommandDef[] = [
     run: ({ doc, editor }, p) => {
       const g = getNode(doc, p.id);
       if (g.type !== "group") throw new Error(`"${p.id}" is not a group`);
+      detachInstancesOf(doc, new Set([g.id]));
       const list = siblingsOf(doc, g);
       let at = list.indexOf(g.id);
       const kids = [...g.children];
@@ -397,6 +417,7 @@ export const coreCommands: CommandDef[] = [
       const a = getAnimation(doc, p.id);
       doc.animations = doc.animations.filter((x) => x !== a);
       for (const sm of doc.stateMachines) for (const st of sm.states) if (st.animation === a.id) st.animation = null;
+      for (const n of Object.values(doc.nodes)) if (n.type === "instance" && n.animation === a.id) n.animation = null;
       if (doc.activeAnimation === a.id) doc.activeAnimation = doc.animations[0]?.id ?? null;
       return { deleted: a.id };
     },
@@ -421,6 +442,7 @@ export const coreCommands: CommandDef[] = [
     run: ({ doc }, p) => {
       const node = getNode(doc, p.nodeId);
       const anim = getAnimation(doc, p.animation);
+      if (node.type === "instance" && (p.prop === "delay" || p.prop === "speed" || p.prop.startsWith("overrides"))) throw new Error(`prop: "${p.prop}" of an instance cannot be animated. Set it with node.update or component.override`);
       const current = getProp(node, p.prop);
       if (current === undefined) throw new Error(`${node.type} node has no property "${p.prop}"`);
       let value = p.value === undefined ? clone(current) : p.value;

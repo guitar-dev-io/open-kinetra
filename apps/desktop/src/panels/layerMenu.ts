@@ -22,6 +22,17 @@ export function layerMenu(): MenuItem[] {
     "-",
     { label: "Group", icon: "group", keys: "Mod+G", onSelect: () => run("node.group", { ids }) },
     ...(one?.type === "group" ? [{ label: "Ungroup", keys: "Mod+Shift+G", onSelect: () => run("node.ungroup", { id: one.id }) } as MenuItem] : []),
+    ...(one?.type === "instance"
+      ? ([
+          { label: "Select main component", icon: "component", onSelect: () => run("select.set", { ids: [one.source] }) },
+          { label: "Detach instance", onSelect: () => run("component.detach", { id: one.id }) },
+        ] as MenuItem[])
+      : one?.type === "group" && one.component
+        ? ([
+            { label: "Place instance", icon: "component", onSelect: () => run("component.place", { component: one.id }) },
+            { label: "Turn back into group", onSelect: () => run("component.release", { id: one.id }) },
+          ] as MenuItem[])
+        : [{ label: "Create component", icon: "component", onSelect: () => run("component.create", { ids }) } as MenuItem]),
     ...(one && ["rect", "ellipse", "polygon", "star"].includes(one.type) ? [{ label: "Convert to path", icon: "nib", onSelect: () => run("node.convertToPath", { id: one.id }) } as MenuItem] : []),
     "-",
     { label: "Bring to front", keys: "Mod+Shift+]", onSelect: order("top") },

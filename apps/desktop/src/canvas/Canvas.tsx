@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { apply, clone, invert, multiply, nodeBounds, renderDocument, walkNodes, worldMatrix, type AnimaDocument, type AnimaNode, type Ctx2D, type PathPoint } from "@kinetra/core";
 import { editor, editProp, editProps, getUi, images, refresh, run, setUi, smRuntime, useStore, viewDoc, type Tool } from "../store";
 import { importFile } from "../platform";
-import { ASSET_MIME, placeImage } from "../panels/Assets";
+import { ASSET_MIME, COMPONENT_MIME, placeImage } from "../panels/Assets";
 import { layerMenu } from "../panels/layerMenu";
 import { openMenu } from "../ui/Menu";
 import { getWorkspace, onThemeChange, useWorkspace } from "../workspace";
@@ -65,7 +65,7 @@ function isVisibleChain(doc: AnimaDocument, id: string): boolean {
 function orientedBox(doc: AnimaDocument, id: string, v: View) {
   const n = doc.nodes[id];
   if (!n) return null;
-  if (n.type === "group") {
+  if (n.type === "group" || n.type === "instance") {
     const b = nodeBounds(doc, id);
     if (!b) return null;
     const p = (x: number, y: number) => toScreen(v, x, y);
@@ -475,7 +475,7 @@ export function Canvas() {
       const n = doc.nodes[id]!;
       const key = `xf-${Date.now()}`;
       if (h.kind === "scale") {
-        if (n.type === "group") return; // groups scale via their transform in the inspector
+        if (n.type === "group" || n.type === "instance") return; // groups scale via their transform in the inspector
         drag.current = { kind: "scale", id, u: h.u, v: h.v, node0: clone(n), inv0: invert(worldMatrix(doc, id)), a0: anchorWorld(doc, n, 1 - h.u, 1 - h.v), key };
       } else {
         const pw = n.parent ? worldMatrix(doc, n.parent) : ([1, 0, 0, 1, 0, 0] as const);
@@ -645,6 +645,7 @@ export function Canvas() {
     if (!hit) return;
     const n = doc.nodes[hit]!;
     if (n.locked) return;
+    if (n.type === "instance") return void run("select.set", { ids: [n.source] });
     if (n.type === "text") return setTextEdit(n.id);
     if (n.type === "rect" || n.type === "ellipse" || n.type === "polygon" || n.type === "star") run("node.convertToPath", { id: n.id });
     if (n.type === "path" || editor.doc.nodes[n.id]?.type === "path") {
@@ -660,6 +661,8 @@ export function Canvas() {
     const w = toWorld(view(), e.clientX - r.left, e.clientY - r.top);
     const asset = e.dataTransfer.getData(ASSET_MIME);
     if (asset) return placeImage(asset, w);
+    const component = e.dataTransfer.getData(COMPONENT_MIME);
+    if (component) return void run("component.place", { component, x: Math.round(w.x), y: Math.round(w.y) });
     for (const f of Array.from(e.dataTransfer.files)) await importFile(f, w);
   };
 

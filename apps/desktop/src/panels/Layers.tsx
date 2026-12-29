@@ -5,6 +5,7 @@ import { loadExample } from "../example";
 import { Icon } from "../icons";
 import { IconButton, Tabs } from "../ui/controls";
 import { openMenu } from "../ui/Menu";
+import { tip } from "../ui/Tooltip";
 import { Thumb } from "../ui/Thumb";
 import { setWorkspace, useWorkspace } from "../workspace";
 import { Assets } from "./Assets";
@@ -203,6 +204,11 @@ function Layers() {
                 />
               ) : (
                 <span className="lname">{node.name}</span>
+              )}
+              {(node.type === "instance" || (node.type === "group" && node.component)) && (
+                <span className={`tag ${node.type === "instance" ? "inst" : ""}`} {...tip(node.type === "instance" ? "Instance" : "Main component")}>
+                  <Icon name="component" size={13} />
+                </span>
               )}
               <IconButton
                 icon={node.visible ? "eye" : "eyeOff"}

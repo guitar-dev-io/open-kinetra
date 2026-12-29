@@ -1,6 +1,7 @@
 import { evaluate } from "./animation.js";
 import { parseColor, toCss } from "./color.js";
 import { contourToSvgPath, forEachSegment, localMatrix, nodeContours, textFont, textLayout, trimContours, type Cubic } from "./geometry.js";
+import { childrenOf, resolveInstances } from "./instances.js";
 import type { AnimaDocument, AnimaNode, Contour, Paint } from "./types.js";
 
 /**
@@ -130,11 +131,11 @@ function drawNode(ctx: Ctx2D, doc: AnimaDocument, node: AnimaNode, alpha: number
   const px = pixelScale(ctx, opts.scale ?? 1);
   // Group opacity and effects multiply down the tree (no offscreen compositing yet).
   const a = alpha * Math.min(1, Math.max(0, node.opacity));
-  if (node.type === "group") {
-    let kids = node.children;
+  if (node.type === "group" || node.type === "instance") {
+    let kids = childrenOf(node);
     if (node.clip && kids.length > 1) {
       const mask = doc.nodes[kids[0]!];
-      if (mask && mask.type !== "group") {
+      if (mask && mask.type !== "group" && mask.type !== "instance") {
         ctx.save();
         ctx.transform(...localMatrix(mask.transform));
         ctx.beginPath();
@@ -221,6 +222,7 @@ function drawNode(ctx: Ctx2D, doc: AnimaDocument, node: AnimaNode, alpha: number
 
 /** Draw an already evaluated document (no animation applied here). */
 export function renderDocument(ctx: Ctx2D, doc: AnimaDocument, opts: RenderOptions = {}): void {
+  doc = resolveInstances(doc);
   const s = opts.scale ?? 1;
   ctx.save();
   ctx.setTransform(s, 0, 0, s, opts.offsetX ?? 0, opts.offsetY ?? 0);
@@ -310,12 +312,12 @@ export function exportSvg(doc: AnimaDocument, time = 0, animation?: string): str
     if (!n || !n.visible) return "";
     const m = localMatrix(n.transform).map((v) => +v.toFixed(5)).join(" ");
     const attrs = `transform="matrix(${m})" opacity="${n.opacity}" data-name="${esc(n.name)}"${filterFor(n)}`;
-    if (n.type === "group") {
-      let kids = n.children;
+    if (n.type === "group" || n.type === "instance") {
+      let kids = childrenOf(n);
       let clip = "";
       if (n.clip && kids.length > 1) {
         const mask = d.nodes[kids[0]!];
-        if (mask && mask.type !== "group") {
+        if (mask && mask.type !== "group" && mask.type !== "instance") {
           const mm = localMatrix(mask.transform).map((v) => +v.toFixed(5)).join(" ");
           defs.push(`<clipPath id="${n.id}-clip"><path transform="matrix(${mm})" d="${nodeContours(mask).map((c) => contourToSvgPath(c.points, c.closed)).join("")}"/></clipPath>`);
           clip = ` clip-path="url(#${n.id}-clip)"`;

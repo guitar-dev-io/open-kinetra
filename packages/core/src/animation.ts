@@ -1,5 +1,6 @@
 import { clone, getAnimation } from "./doc.js";
 import { applyEase } from "./easing.js";
+import { resolveInstances } from "./instances.js";
 import { interpolate, setProp } from "./props.js";
 import type { AnimaDocument, Animation, Keyframe, Track } from "./types.js";
 
@@ -33,15 +34,15 @@ export function sampleTrack(keys: Keyframe[], t: number): unknown {
 
 /**
  * A copy of the document with every track of the animation applied at time `t` (seconds).
- * The source document is never mutated, so the editor keeps the authored "rest pose".
+ * Instances come out resolved (see instances.ts). The source document is never mutated, so the editor keeps the authored "rest pose".
  */
 export function evaluate(doc: AnimaDocument, t: number, animId?: string | null): AnimaDocument {
   const out = clone(doc);
-  if (doc.animations.length === 0 || (animId === undefined && !doc.activeAnimation)) return out;
+  if (doc.animations.length === 0 || (animId === undefined && !doc.activeAnimation)) return resolveInstances(out, { rest: doc, anim: null, time: t });
   const anim = getAnimation(doc, animId);
   const lt = localTime(anim, t);
   for (const track of anim.tracks) applyTrack(out, track, lt);
-  return out;
+  return resolveInstances(out, { rest: doc, anim, time: anim.loop === "pingpong" ? t : lt });
 }
 
 function applyTrack(doc: AnimaDocument, track: Track, t: number): void {
