@@ -8,9 +8,9 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rand::RngCore;
 use serde_json::{json, Value};
@@ -19,6 +19,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 const BRIDGE_PORT: u16 = 47900;
 const BRIDGE_TIMEOUT: Duration = Duration::from_secs(120);
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_BODY: usize = 64 * 1024 * 1024;
 
 #[derive(Default)]
@@ -26,6 +27,8 @@ struct Bridge {
     pending: Mutex<HashMap<String, mpsc::Sender<String>>>,
     port: Mutex<Option<u16>>,
     error: Mutex<Option<String>>,
+    /// The window is listening. The port opens earlier, and an event nobody hears yet is lost for good.
+    ready: AtomicBool,
 }
 
 #[derive(Default)]
@@ -209,8 +212,10 @@ fn bridge_reply(bridge: State<Arc<Bridge>>, id: String, reply: String) -> Result
     Ok(())
 }
 
+/// The window asks for this right after it starts listening, which makes it the ready signal too.
 #[tauri::command]
 fn bridge_info(bridge: State<Arc<Bridge>>) -> Result<Value, String> {
+    bridge.ready.store(true, Ordering::Release);
     match *bridge.port.lock().unwrap() {
         Some(port) => Ok(json!({ "port": port })),
         None => Err(bridge.error.lock().unwrap().clone().unwrap_or_else(|| "bridge not running".into())),
@@ -267,6 +272,13 @@ fn handle(mut req: tiny_http::Request, app: AppHandle, bridge: Arc<Bridge>, toke
         Ok(v) => v,
         Err(e) => return respond(req, 400, json!({ "ok": false, "error": format!("invalid JSON: {e}") }).to_string()),
     };
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    while !bridge.ready.load(Ordering::Acquire) {
+        if Instant::now() > deadline {
+            return respond(req, 503, json!({ "ok": false, "error": "the Kinetra window is still starting, try again in a moment" }).to_string());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let id = format!("r{}", seq.fetch_add(1, Ordering::Relaxed));
     let (tx, rx) = mpsc::channel();
     bridge.pending.lock().unwrap().insert(id.clone(), tx);

@@ -1,0 +1,48 @@
+# Runs the real app, not the browser build: the agent bridge on every OS, and the whole window on Linux.
+name: Desktop smoke test
+on:
+  push:
+    branches: [main, test/desktop-e2e]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-smoke-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      SHOTS: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf webkit2gtk-driver xvfb ffmpeg
+          cargo install tauri-driver --locked
+      - run: npm ci
+      - run: npm run build -w @kinetra/player
+      - run: npm run tauri -w @kinetra/desktop -- build --no-bundle
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1440x900x24" node scripts/desktop-smoke.mjs apps/desktop/src-tauri/target/release/anima
+      - if: runner.os == 'macOS'
+        run: node scripts/desktop-smoke.mjs apps/desktop/src-tauri/target/release/anima --bridge-only
+      - if: runner.os == 'Windows'
+        run: node scripts/desktop-smoke.mjs apps/desktop/src-tauri/target/release/anima.exe --bridge-only
+      - if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: window
+          path: "*.png"
+          if-no-files-found: ignore
