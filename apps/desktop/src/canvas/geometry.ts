@@ -1,4 +1,4 @@
-import { apply, childrenOf, forEachSegment, invert, localMatrix, multiply, nodeContours, worldMatrix, type AnimaDocument, type AnimaNode, type Mat } from "@kinetra/core";
+import { apply, childrenOf, forEachSegment, invert, localMatrix, multiply, nodeContours, paintStack, worldMatrix, type AnimaDocument, type AnimaNode, type Mat } from "@kinetra/core";
 
 export interface View {
   zoom: number;
@@ -88,10 +88,11 @@ export function hitNode(doc: AnimaDocument, node: AnimaNode, wx: number, wy: num
   // Text and images are hit anywhere inside their box.
   if (node.type === "text" || node.type === "image") return probe.isPointInPath(p, l.x, l.y);
   const rule = node.type === "path" ? node.fillRule : "nonzero";
-  if (closed && node.fill.type !== "none" && probe.isPointInPath(p, l.x, l.y, rule)) return true;
+  if (closed && paintStack(node).some((p) => p.kind === "fill" && p.paint.type !== "none") && probe.isPointInPath(p, l.x, l.y, rule)) return true;
   const scale = Math.hypot(inv[0], inv[1]) || 1;
-  probe.lineWidth = (node.stroke?.width ?? 0) + tolerance * scale * 2;
-  return probe.isPointInStroke(p, l.x, l.y) || (closed && node.fill.type === "none" && !node.stroke && probe.isPointInPath(p, l.x, l.y));
+  const strokes = paintStack(node).filter((p) => p.kind === "stroke");
+  probe.lineWidth = Math.max(0, ...strokes.map((p) => p.width)) + tolerance * scale * 2;
+  return probe.isPointInStroke(p, l.x, l.y) || (closed && !strokes.length && probe.isPointInPath(p, l.x, l.y));
 }
 
 function hitDeep(doc: AnimaDocument, id: string, wx: number, wy: number, tolerance: number): boolean {

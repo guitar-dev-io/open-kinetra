@@ -147,6 +147,7 @@ function useShortcuts() {
       if (e.key === "!" || (e.shiftKey && e.code === "Digit1")) return fitView();
       if (e.key === "?") return setUi({ shortcutsOpen: true });
       if (e.key === "Home" || e.key === "End") return setTime(e.key === "Home" ? 0 : Infinity);
+      if (k === "g" && e.shiftKey) return setWorkspace({ snap: !getWorkspace().snap });
       if (k === "g") return setWorkspace({ grid: !getWorkspace().grid });
       if (e.key === "," || e.key === ".") {
         const fps = editor.doc.fps;

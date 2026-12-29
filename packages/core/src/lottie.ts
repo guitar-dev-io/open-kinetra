@@ -4,7 +4,7 @@ import { getAnimation } from "./doc.js";
 import { flattenInstances } from "./instances.js";
 import { apply, localMatrix, multiply, nodeContours } from "./geometry.js";
 import { easeToCubic } from "./easing.js";
-import type { AnimaDocument, AnimaNode, Animation, Paint, PathPoint, Track } from "./types.js";
+import type { AnimaDocument, AnimaNode, Animation, Paint, PaintLayer, PathPoint, Track } from "./types.js";
 
 /*
  * Anima -> Lottie (Bodymovin 5.x). Every root node becomes a shape layer; groups become nested
@@ -131,18 +131,33 @@ function alphaProp(ctx: Ctx, track: Track | undefined, value: string): Json {
   return prop(ctx, [{ track: still ? undefined : { ...track!, keys: keys! }, value: keys?.[0]?.value ?? alpha(value) }], (v) => v[0]! * 100);
 }
 
+/** Every fill and stroke, top one first as Lottie wants. */
 function paintItems(ctx: Ctx, node: AnimaNode): Json[] {
-  const items: Json[] = [];
-  const s = node.stroke;
-  if (s && s.width > 0 && s.paint.type !== "none") {
-    const base = { o: { a: 0, k: 100 }, w: prop(ctx, [{ track: trackFor(ctx, node.id, "stroke.width"), value: s.width }], (v) => v[0]!), lc: LINE_CAP[s.cap], lj: LINE_JOIN[s.join], ml: 4 };
-    if (s.paint.type === "solid") items.push({ ty: "st", nm: "Stroke", ...base, o: alphaProp(ctx, trackFor(ctx, node.id, "stroke.paint.color"), s.paint.color), c: colorProp(ctx, trackFor(ctx, node.id, "stroke.paint.color"), s.paint.color) });
-    else items.push({ ty: "gs", nm: "Stroke", ...base, ...gradient(s.paint as Extract<Paint, { type: "linear" | "radial" }>) });
-  }
   const isClosed = node.type !== "path" || node.closed || node.subpaths.some((c) => c.closed);
   const r = node.type === "path" && node.fillRule === "evenodd" ? 2 : 1;
-  if (isClosed && node.fill.type === "solid") items.push({ ty: "fl", nm: "Fill", o: alphaProp(ctx, trackFor(ctx, node.id, "fill.color"), node.fill.color), r, c: colorProp(ctx, trackFor(ctx, node.id, "fill.color"), node.fill.color) });
-  else if (isClosed && (node.fill.type === "linear" || node.fill.type === "radial")) items.push({ ty: "gf", nm: "Fill", o: { a: 0, k: 100 }, r, ...gradient(node.fill) });
+  const items: Json[] = [];
+  const add = (p: PaintLayer, path: string) => {
+    const color = p.kind === "fill" && path === "fill" ? "fill.color" : `${path}.paint.color`;
+    if (p.paint.type === "none" || (p.kind === "fill" && !isClosed) || (p.kind === "stroke" && !(p.width > 0) && !trackFor(ctx, node.id, `${path}.width`))) return;
+    const nm = p.kind === "fill" ? "Fill" : "Stroke";
+    const tr = (key: string, value: number) => prop(ctx, [{ track: trackFor(ctx, node.id, `${path}.${key}`), value }], (v) => v[0]!);
+    const line: Json = p.kind === "fill" ? { r } : { w: tr("width", p.width), lc: LINE_CAP[p.cap], lj: LINE_JOIN[p.join], ml: 4 };
+    if (p.kind === "stroke" && p.dash.some((d) => d > 0)) {
+      // Lottie wants whole dash and gap pairs; an odd list repeats, as in SVG.
+      const n = p.dash.length % 2 ? p.dash.length * 2 : p.dash.length;
+      line.d = [
+        ...Array.from({ length: n }, (_, i) => ({ n: i % 2 ? "g" : "d", nm: i % 2 ? "gap" : "dash", v: tr(`dash.${i % p.dash.length}`, p.dash[i % p.dash.length]!) })),
+        { n: "o", nm: "offset", v: tr("dashOffset", p.dashOffset) },
+      ];
+    }
+    if (p.paint.type === "solid") {
+      const t = trackFor(ctx, node.id, color);
+      items.unshift({ ty: p.kind === "fill" ? "fl" : "st", nm, ...line, o: alphaProp(ctx, t, p.paint.color), c: colorProp(ctx, t, p.paint.color) });
+    } else items.unshift({ ty: p.kind === "fill" ? "gf" : "gs", nm, ...line, o: { a: 0, k: 100 }, ...gradient(p.paint) });
+  };
+  add({ kind: "fill", paint: node.fill }, "fill");
+  if (node.stroke) add({ kind: "stroke", ...node.stroke }, "stroke");
+  node.paints.forEach((p, i) => add(p, `paints.${i}`));
   return items;
 }
 

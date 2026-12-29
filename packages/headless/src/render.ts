@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createCanvas, GlobalFonts, loadImage, type SKRSContext2D } from "@napi-rs/canvas";
 import { findFfmpeg } from "./ffmpeg.js";
-import { evaluate, getAnimation, loadImages, renderDocument, setTextMeasurer, videoFps, type AnimaDocument, type Ctx2D } from "@kinetra/core";
+import { evaluate, getAnimation, loadImages, renderDocument, planVideo, setTextMeasurer, type AnimaDocument, type Ctx2D, type VideoSettings } from "@kinetra/core";
 
 // Skia only sees system font dirs; add the user's own fonts (e.g. ~/.fonts/sf-pro) so text renders as designed.
 // loadFontsFromDir is not recursive, so walk subfolders too (following symlinks: ~/.fonts/x is often a link).
@@ -124,26 +124,13 @@ function sheetTimes(doc: AnimaDocument, dur: number, n: number, mode: "even" | "
   return Array.from({ length: n }, (_, i) => all[Math.round((i * (all.length - 1)) / (n - 1))]!);
 }
 
-export interface VideoOptions {
-  animation?: string;
-  fps?: number;
-  scale?: number;
-  /** Seconds; defaults to the animation duration (min 1 frame). */
-  duration?: number;
-  /** Repeat the clip this many times (for short loops). */
-  loops?: number;
-}
+export type VideoOptions = VideoSettings;
 
 /** Render every frame and pipe raw RGBA into ffmpeg. Format follows the output extension (.mp4, .webm, .gif, .mov). */
 export async function renderVideo(doc: AnimaDocument, out: string, opts: VideoOptions = {}): Promise<{ frames: number; fps: number; path: string }> {
   const ext = out.split(".").pop()!.toLowerCase();
-  const fps = videoFps(ext, opts.fps ?? doc.fps);
-  const scale = opts.scale ?? 1;
-  // Even dimensions keep yuv420p encoders happy.
-  const w = Math.max(2, Math.round((doc.width * scale) / 2) * 2);
-  const h = Math.max(2, Math.round((doc.height * scale) / 2) * 2);
-  const dur = (opts.duration ?? (animDuration(doc, opts.animation) || 1)) * (opts.loops ?? 1);
-  const frames = Math.max(1, Math.round(dur * fps));
+  const plan = planVideo(doc, ext, opts);
+  const { width: w, height: h, fps, frames } = plan;
   const ffmpeg = findFfmpeg();
   await prepare(doc);
   // Convert with the BT.709 matrix and tag the stream, otherwise players guess and brand colours shift.
@@ -169,7 +156,7 @@ export async function renderVideo(doc: AnimaDocument, out: string, opts: VideoOp
   const ctx = canvas.getContext("2d");
   for (let f = 0; f < frames; f++) {
     ctx.clearRect(0, 0, w, h);
-    drawTo(ctx, doc, f / fps, w / doc.width, opts.animation);
+    drawTo(ctx, doc, plan.timeAt(f), w / doc.width, opts.animation ?? undefined);
     const data = ctx.getImageData(0, 0, w, h).data;
     if (!ff.stdin.write(Buffer.from(data.buffer, data.byteOffset, data.byteLength))) await new Promise((r) => ff.stdin.once("drain", r));
   }

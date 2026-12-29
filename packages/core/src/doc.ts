@@ -1,6 +1,6 @@
 import { evaluate } from "./animation.js";
 import { assertNoCycle, detachInstance } from "./instances.js";
-import type { AnimaDocument, AnimaNode, Animation, GroupNode, NodeType, Paint, Stroke, Transform } from "./types.js";
+import type { AnimaDocument, AnimaNode, Animation, GroupNode, NodeType, Paint, PaintLayer, Stroke, Transform } from "./types.js";
 
 export function createDocument(opts: Partial<Pick<AnimaDocument, "name" | "width" | "height" | "background" | "fps">> = {}): AnimaDocument {
   return {
@@ -29,12 +29,17 @@ export function solid(color: string): Paint {
 }
 
 export function defaultStroke(s: Partial<Stroke> = {}): Stroke {
-  return { paint: solid("#0a0a0b"), width: 2, join: "round", cap: "round", ...s };
+  return { paint: solid("#0a0a0b"), width: 2, join: "round", cap: "round", dash: [], dashOffset: 0, ...s };
 }
 
 export function nextId(doc: AnimaDocument, prefix: "n" | "a" | "s" | "st" | "t" | "l"): string {
   doc.seq += 1;
   return `${prefix}${doc.seq}`;
+}
+
+/** Everything a layer paints, bottom to top: the base fill, the base stroke, then the extra ones. */
+export function paintStack(node: Pick<AnimaNode, "fill" | "stroke" | "paints">): PaintLayer[] {
+  return [{ kind: "fill", paint: node.fill }, ...(node.stroke ? [{ kind: "stroke" as const, ...node.stroke }] : []), ...(node.paints ?? [])];
 }
 
 const TRIM = { trimStart: 0, trimEnd: 1, trimOffset: 0 };
@@ -52,22 +57,23 @@ export const TYPE_DEFAULTS: Record<NodeType, Record<string, unknown>> = {
   image: { src: "", width: 400, height: 300 },
 };
 
-const BASE_DEFAULTS = { visible: true, locked: false, opacity: 1, blur: 0, shadow: null };
+const BASE_DEFAULTS = { visible: true, locked: false, opacity: 1, blur: 0, shadow: null, paints: [] };
 
 /** Build a node with every field filled in. `props` may override anything except id/type. */
 export function makeNode(doc: AnimaDocument, type: NodeType, props: Record<string, unknown> = {}): AnimaNode {
   const id = nextId(doc, "n");
   const { transform, ...rest } = props as { transform?: Partial<Transform> };
+  const stroke = props.stroke as Partial<Stroke> | null | undefined;
   const base = {
     id,
     name: `${type[0]!.toUpperCase()}${type.slice(1)} ${doc.seq}`,
     parent: null,
-    ...BASE_DEFAULTS,
+    ...structuredClone(BASE_DEFAULTS),
     transform: defaultTransform(transform),
     fill: type === "group" || type === "instance" || type === "path" || type === "image" ? ({ type: "none" } as Paint) : type === "text" ? solid("#0a0a0b") : solid("#FF3B2E"),
     stroke: type === "path" ? defaultStroke() : null,
   };
-  return { ...base, type, ...structuredClone(TYPE_DEFAULTS[type]), ...rest, id } as AnimaNode;
+  return { ...base, type, ...structuredClone(TYPE_DEFAULTS[type]), ...rest, ...(stroke ? { stroke: defaultStroke(stroke) } : {}), id } as unknown as AnimaNode;
 }
 
 /** Fill in fields added in later versions so old files open and every prop is animatable. */
@@ -76,6 +82,7 @@ export function migrateDocument(doc: AnimaDocument): AnimaDocument {
   for (const n of Object.values(doc.nodes)) {
     const rec = n as unknown as Record<string, unknown>;
     for (const [k, v] of Object.entries({ ...BASE_DEFAULTS, ...TYPE_DEFAULTS[n.type] })) if (!(k in rec)) rec[k] = structuredClone(v);
+    if (n.stroke) n.stroke = { ...n.stroke, dash: n.stroke.dash ?? [], dashOffset: n.stroke.dashOffset ?? 0 };
   }
   return doc;
 }

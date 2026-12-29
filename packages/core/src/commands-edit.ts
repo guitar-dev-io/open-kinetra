@@ -179,7 +179,7 @@ function svgToNodes(doc: AnimaDocument, items: SvgNode[], parent: string | null,
       subpaths: contours.slice(1).map((c) => ({ closed: c.closed, points: shift(c.points) })),
       fillRule: it.fillRule,
       fill: mapPaint(it.fill),
-      stroke: it.stroke ? { ...it.stroke, paint: mapPaint(it.stroke.paint), width: it.stroke.width * scale } : null,
+      stroke: it.stroke ? { ...it.stroke, paint: mapPaint(it.stroke.paint), width: it.stroke.width * scale, dash: it.stroke.dash.map((d) => d * scale), dashOffset: it.stroke.dashOffset * scale } : null,
       transform: { x: cx, y: cy },
     });
     insertNode(doc, n, parent);

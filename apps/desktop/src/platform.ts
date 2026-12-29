@@ -1,4 +1,4 @@
-import { embedHtml, exportLottie, exportSvg, getAnimation, renderDocument, evaluate, isLottie, parseLottie, videoFps, type AnimaDocument, type Ctx2D } from "@kinetra/core";
+import { embedHtml, exportLottie, exportSvg, renderDocument, evaluate, isLottie, parseLottie, planVideo, type AnimaDocument, type Ctx2D, type VideoSettings } from "@kinetra/core";
 import playerJs from "../../../packages/player/dist/anima-player.iife.js?raw";
 import { serveAgent, setBridge, type BridgeParams } from "./agent";
 import { clearAutosave, editor, getUi, images, setUi, toast } from "./store";
@@ -93,8 +93,8 @@ export function newDocument() {
   setUi({ filePath: null, selectedKeys: [], mode: "design", savedAt: null });
 }
 
-export type ExportKind = "lottie" | "html" | "svg" | "png" | "mp4" | "gif" | "webm";
-const EXT: Record<ExportKind, string> = { lottie: "json", html: "html", svg: "svg", png: "png", mp4: "mp4", gif: "gif", webm: "webm" };
+export type ExportKind = "lottie" | "html" | "svg" | "png" | "mp4" | "gif" | "webm" | "mov";
+const EXT: Record<ExportKind, string> = { lottie: "json", html: "html", svg: "svg", png: "png", mp4: "mp4", gif: "gif", webm: "webm", mov: "mov" };
 
 function frameCanvas(doc: AnimaDocument, scale = 1) {
   const c = document.createElement("canvas");
@@ -103,7 +103,18 @@ function frameCanvas(doc: AnimaDocument, scale = 1) {
   return c;
 }
 
-export async function exportAs(kind: ExportKind) {
+/** Why video export cannot run here, or null when it can. */
+export async function videoProblem(): Promise<string | null> {
+  if (!isDesktop) return "Video export needs the desktop app";
+  try {
+    await (await tauri()).invoke("ffmpeg_path");
+    return null;
+  } catch (e) {
+    return String(e);
+  }
+}
+
+export async function exportAs(kind: ExportKind, settings: VideoSettings = {}) {
   const doc = editor.doc;
   const name = `${doc.name}.${EXT[kind]}`;
   let path: string | null = null;
@@ -123,14 +134,14 @@ export async function exportAs(kind: ExportKind) {
         return;
       }
     } else if (kind === "png") {
-      const c = frameCanvas(doc, 2);
+      const c = frameCanvas(doc, settings.scale ?? 2);
       renderDocument(c.getContext("2d") as unknown as Ctx2D, evaluate(doc, editor.state.time), { scale: c.width / doc.width, images });
       const blob = await new Promise<Blob>((r) => c.toBlob((b) => r(b!), "image/png"));
       if (path) await writeBinary(path, new Uint8Array(await blob.arrayBuffer()));
       else download(name, blob, "image/png");
     } else {
       if (!path) return toast("Video export needs the desktop app (uses ffmpeg)", true);
-      await exportVideo(doc, path, kind);
+      await exportVideo(doc, path, kind, settings);
     }
     toast(`Exported ${path ? baseName(path) : name}`);
   } catch (e) {
@@ -143,17 +154,17 @@ async function writeBinary(path: string, bytes: Uint8Array) {
   await invoke("write_binary_file", bytes, { headers: { path: encodeURIComponent(path) } });
 }
 
-async function exportVideo(doc: AnimaDocument, path: string, kind: ExportKind) {
+async function exportVideo(doc: AnimaDocument, path: string, kind: ExportKind, settings: VideoSettings) {
   const { invoke } = await tauri();
-  const anim = doc.activeAnimation ? getAnimation(doc) : null;
-  const fps = videoFps(kind, doc.fps);
-  const frames = Math.max(1, Math.round((anim?.duration ?? 1) * fps));
-  const c = frameCanvas(doc);
+  const { width, height, fps, frames, timeAt } = planVideo(doc, kind, settings);
+  const c = document.createElement("canvas");
+  c.width = width;
+  c.height = height;
   const ctx = c.getContext("2d", { willReadFrequently: true })!;
   await invoke("video_start", { path, width: c.width, height: c.height, fps, format: kind });
   for (let f = 0; f < frames; f++) {
     ctx.clearRect(0, 0, c.width, c.height);
-    renderDocument(ctx as unknown as Ctx2D, evaluate(doc, f / fps), { scale: c.width / doc.width, images });
+    renderDocument(ctx as unknown as Ctx2D, evaluate(doc, timeAt(f)), { scale: c.width / doc.width, images });
     const data = ctx.getImageData(0, 0, c.width, c.height).data;
     await invoke("video_frame", new Uint8Array(data.buffer));
     if (f % 10 === 0) setUi({ toast: { text: `Rendering ${Math.round((f / frames) * 100)}%`, id: 1 } });

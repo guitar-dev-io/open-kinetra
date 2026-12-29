@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { ANIMA_VERSION, ATTRIBUTION, PRODUCT_NAME, TAGLINE } from "@kinetra/core";
+import { ANIMA_VERSION, ATTRIBUTION, planVideo, PRODUCT_NAME, TAGLINE, type VideoSettings } from "@kinetra/core";
 import logo from "../../../../brand/kinetra-mark.svg";
-import { exportAs, isDesktop, type ExportKind } from "../platform";
+import { exportAs, isDesktop, videoProblem, type ExportKind } from "../platform";
 import { editor, getUi, setUi, useStructure } from "../store";
 import { Icon } from "../icons";
 import { IconButton } from "../ui/controls";
+import { CommitInput } from "../ui/fields";
 import { keyLabel } from "../ui/keys";
 import { timecode } from "../timeline";
 
@@ -54,9 +55,10 @@ const FORMATS: Format[] = [
   { kind: "lottie", title: "Lottie JSON", sub: "Plays in lottie-web, iOS, Android, Flutter and Skottie.", ext: ".json" },
   { kind: "svg", title: "SVG", sub: "Vector of the frame at the playhead.", ext: ".svg", frame: true },
   { kind: "gif", title: "GIF", sub: "Loops everywhere: chats, docs, email.", ext: ".gif", video: true },
-  { kind: "png", title: "PNG", sub: "The frame at the playhead, at 2x.", ext: ".png", frame: true },
+  { kind: "png", title: "PNG", sub: "The frame at the playhead.", ext: ".png", frame: true },
   { kind: "mp4", title: "MP4", sub: "H.264 video, ready for social and decks.", ext: ".mp4", video: true },
   { kind: "webm", title: "WebM", sub: "VP9 video that keeps transparency.", ext: ".webm", video: true },
+  { kind: "mov", title: "MOV", sub: "ProRes 4444 with transparency, for video editors. Large files.", ext: ".mov", video: true },
   { kind: "html", title: "Web page", sub: "One file with the player inside: state machines, hover and clicks.", ext: ".html" },
 ];
 
@@ -66,16 +68,47 @@ function ExportDialog() {
   const f = FORMATS.find((x) => x.kind === kind)!;
   const { doc, state } = editor;
   const anim = doc.animations.find((a) => a.id === doc.activeAnimation);
-  const even = (v: number, k = 1) => Math.max(2, Math.round((v * k) / 2) * 2);
+  const clip = anim?.duration ?? 1;
+  const [set, setSet] = useState({ png: 2, video: 1, fps: doc.fps, from: 0, to: clip, loops: 1 });
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => void videoProblem().then(setProblem), []);
+  const settings: VideoSettings = f.video ? { scale: set.video, fps: set.fps, from: set.from, to: set.to, loops: set.loops } : kind === "png" ? { scale: set.png } : {};
+  const plan = planVideo(doc, kind, settings);
+  const sized = f.video || kind === "png";
   const facts: [string, string][] = [
-    ["Size", kind === "png" ? `${even(doc.width, 2)} x ${even(doc.height, 2)} px` : f.video ? `${even(doc.width)} x ${even(doc.height)} px` : `${doc.width} x ${doc.height}`],
+    ["Size", sized ? `${plan.width} x ${plan.height} px` : `${doc.width} x ${doc.height}`],
     ...(f.frame ? ([["Frame", timecode(state.time)]] as [string, string][]) : [["Animation", anim ? `${anim.name}, ${+anim.duration.toFixed(2)}s` : "None, a still image"] as [string, string]]),
-    ...(f.frame ? [] : [["Frame rate", `${doc.fps} fps`] as [string, string]]),
-    ...(f.video ? [["Frames", String(Math.max(1, Math.round((anim?.duration ?? 1) * doc.fps)))] as [string, string]] : []),
+    ...(f.frame ? [] : [["Frame rate", `${+plan.fps.toFixed(2)} fps`] as [string, string]]),
+    ...(f.video ? [["Length", `${+(plan.frames / plan.fps).toFixed(2)}s, ${plan.frames} frames`] as [string, string]] : []),
   ];
+  const second = (label: string, value: number, ok: (v: number) => boolean, put: (v: number) => void) => (
+    <label>
+      <span>{label}</span>
+      <div className="field">
+        <CommitInput
+          label={`${label} in seconds`}
+          value={`${+value.toFixed(3)}s`}
+          onCommit={(raw) => {
+            const v = parseFloat(raw);
+            if (Number.isFinite(v) && ok(v)) put(v);
+          }}
+        />
+      </div>
+    </label>
+  );
+  const select = (label: string, value: number, options: number[], text: (v: number) => string, put: (v: number) => void) => (
+    <label>
+      <span>{label}</span>
+      <select className="sel" value={value} onChange={(e) => put(Number(e.target.value))}>
+        {options.map((o) => (
+          <option key={o} value={o}>{text(o)}</option>
+        ))}
+      </select>
+    </label>
+  );
   const go = () => {
     close();
-    exportAs(kind);
+    exportAs(kind, settings);
   };
   return (
     <Dialog title="Export" wide onClose={close}>
@@ -90,7 +123,21 @@ function ExportDialog() {
           );
         })}
       </div>
-      <p>{f.sub}{f.video && " Needs ffmpeg installed."}</p>
+      <p>{f.sub}</p>
+      {f.video && problem && <p className="problem" role="alert">{problem}</p>}
+      {sized && (
+        <div className="settings">
+          {select("Scale", f.video ? set.video : set.png, [0.5, 1, 2, 3, 4], (v) => `${v}x`, (v) => setSet({ ...set, [f.video ? "video" : "png"]: v }))}
+          {f.video && (
+            <>
+              {select("Frame rate", set.fps, [...new Set([doc.fps, 12, 24, 25, 30, 50, 60])].sort((a, b) => a - b), (v) => `${v} fps`, (fps) => setSet({ ...set, fps }))}
+              {second("From", set.from, (v) => v >= 0 && v < set.to, (from) => setSet({ ...set, from }))}
+              {second("To", set.to, (v) => v > set.from && v <= clip + 1e-6, (to) => setSet({ ...set, to: Math.min(to, clip) }))}
+              {select("Repeat", set.loops, [1, 2, 3, 4, 5, 10], (v) => (v === 1 ? "Once" : `${v} times`), (loops) => setSet({ ...set, loops }))}
+            </>
+          )}
+        </div>
+      )}
       <dl>
         {facts.map(([k, v]) => (
           <div key={k}>
@@ -101,7 +148,7 @@ function ExportDialog() {
       </dl>
       <footer>
         <button type="button" className="btn" onClick={close}>Cancel</button>
-        <button type="button" className="btn primary" data-focus onClick={go}>
+        <button type="button" className="btn primary" data-focus disabled={!!f.video && !!problem} onClick={go}>
           <Icon name="export" size={15} /> Export {f.title}
         </button>
       </footer>
@@ -112,7 +159,7 @@ function ExportDialog() {
 const KEYS: [string, [string, string][]][] = [
   ["Tools", [["Select", "V"], ["Pen", "P"], ["Rectangle", "R"], ["Ellipse", "O"], ["Polygon", "U"], ["Star", "S"], ["Text", "T"], ["Hand", "H"], ["Zoom", "Z"]]],
   ["Animate", [["Design / Animate", "Tab"], ["Play / pause", "Space"], ["Key the selection", "K"], ["Previous / next frame", ", ."], ["Start / end", "Home End"], ["Select more keys", "Shift+Click"], ["Select keys in an area", "Shift+Drag"], ["Copy / paste keys", "Mod+C V"]]],
-  ["View", [["Pan", "Space+Drag"], ["Zoom", "Mod+Wheel"], ["Fit artboard", "Shift+1"], ["100%", "Mod+0"], ["Grid", "G"], ["Canvas only", "Mod+\\"], ["Preview", "Mod+Enter"]]],
+  ["View", [["Pan", "Space+Drag"], ["Zoom", "Mod+Wheel"], ["Fit artboard", "Shift+1"], ["100%", "Mod+0"], ["Grid", "G"], ["Snapping", "Shift+G"], ["Canvas only", "Mod+\\"], ["Preview", "Mod+Enter"]]],
   ["Edit", [["Undo", "Mod+Z"], ["Redo", "Mod+Shift+Z"], ["Duplicate", "Mod+D"], ["Group / ungroup", "Mod+G"], ["Order", "Mod+[ ]"], ["Nudge 1 / 10 px", "Arrows"], ["Save", "Mod+S"], ["Export", "Mod+E"]]],
 ];
 

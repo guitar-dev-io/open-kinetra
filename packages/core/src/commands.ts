@@ -7,8 +7,8 @@ import { assertNoCycle } from "./instances.js";
 import { exportLottie } from "./lottie.js";
 import { ANIMATABLE_PROPS, getProp } from "./props.js";
 import { exportSvg } from "./render.js";
-import { ColorSchema, EaseSchema, NODE_TYPES, NodePatch, PathPointSchema } from "./schema.js";
-import type { AnimaDocument, AnimaNode, Animation, Ease, GroupNode, Stroke, Track } from "./types.js";
+import { ColorSchema, EaseSchema, NODE_TYPES, NodePatch, PaintInput, PaintLayerPatch, PaintLayerSchema, PathPointSchema } from "./schema.js";
+import type { AnimaDocument, AnimaNode, Animation, Ease, GroupNode, PaintLayer, Stroke, Track } from "./types.js";
 
 const Id = z.string().min(1);
 const Time = z.number().finite().min(0);
@@ -34,6 +34,31 @@ function putKey(doc: AnimaDocument, anim: Animation, nodeId: string, prop: strin
   return track;
 }
 
+function paintAt(node: AnimaNode, index: number): PaintLayer {
+  const p = node.paints[index];
+  if (!p) throw new Error(`index: "${node.name}" has ${node.paints.length} extra paints, so ${index} does not exist. Indexes start at 0; the base fill and stroke are changed with node.update`);
+  return p;
+}
+
+/** Keep keyframes and instance overrides on their paint when the list changes. `to` gives the new index, or null when it is gone. */
+function remapPaints(doc: AnimaDocument, nodeId: string, to: (i: number) => number | null) {
+  const move = (prop: string): string | null => {
+    const m = /^paints\.(\d+)(\..*)$/.exec(prop);
+    if (!m) return prop;
+    const i = to(Number(m[1]));
+    return i === null ? null : `paints.${i}${m[2]}`;
+  };
+  for (const a of doc.animations)
+    a.tracks = a.tracks.flatMap((t) => {
+      const prop = t.nodeId === nodeId ? move(t.prop) : t.prop;
+      return prop === null ? [] : [{ ...t, prop }];
+    });
+  for (const n of Object.values(doc.nodes)) {
+    const o = n.type === "instance" && n.overrides[nodeId];
+    if (n.type === "instance" && o) n.overrides[nodeId] = Object.fromEntries(Object.entries(o).flatMap(([k, v]) => (move(k) === null ? [] : [[move(k)!, v]])));
+  }
+}
+
 /** Copied keyframes: times count from the first one. */
 const KeyClip = z.object({
   format: z.literal("anima-keys"),
@@ -54,7 +79,7 @@ export const TYPE_FIELDS: Record<string, string[]> = {
 
 /** Apply a validated patch to a node, merging nested objects the way an agent expects. */
 export function applyPatch(node: AnimaNode, patch: z.output<typeof NodePatch>): void {
-  const allowed = new Set(["name", "visible", "locked", "opacity", "transform", "fill", "stroke", "blur", "shadow", ...TYPE_FIELDS[node.type]!]);
+  const allowed = new Set(["name", "visible", "locked", "opacity", "transform", "fill", "stroke", "paints", "blur", "shadow", ...TYPE_FIELDS[node.type]!]);
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
     if (!allowed.has(key)) throw new Error(`"${key}" does not apply to a ${node.type} node (allowed: ${[...allowed].join(", ")})`);
@@ -233,7 +258,7 @@ export const coreCommands: CommandDef[] = [
     id: "node.update",
     title: "Edit node",
     description:
-      'Change node properties; nested objects merge (transform, stroke). fill accepts a colour string, a paint object or null. Example: {"id":"n3","props":{"opacity":0.5,"transform":{"rotation":45}}}. Edits the rest pose; use keyframe.set to animate.',
+      'Change node properties; nested objects merge (transform, stroke). stroke.dash is a list of dash and gap lengths, e.g. {"stroke":{"dash":[12,8]}}. More fills and strokes: paint.add. fill accepts a colour string, a paint object or null. Example: {"id":"n3","props":{"opacity":0.5,"transform":{"rotation":45}}}. Edits the rest pose; use keyframe.set to animate.',
     params: z.object({ id: Id, props: NodePatch }),
     mutates: true,
     run: ({ doc }, p) => {
@@ -241,6 +266,69 @@ export const coreCommands: CommandDef[] = [
       applyPatch(n, p.props);
       checkInstance(doc, n);
       return { id: n.id, node: n };
+    },
+  }),
+  defineCommand({
+    id: "paint.add",
+    title: "Add fill or stroke",
+    description:
+      'Add another fill or stroke on top of a shape or text layer (its base ones are node props "fill" and "stroke"). Example: {"id":"n3","kind":"stroke","paint":"#8295FF","width":12,"dash":[16,10]}. Animate with keyframe.set on paints.0.paint.color, paints.0.width, paints.0.dashOffset.',
+    params: z.object({ id: Id, kind: z.enum(["fill", "stroke"]), index: z.number().int().min(0).optional().describe("Place in the extra paints, 0 = lowest. Default: on top"), paint: PaintInput.default({ type: "solid", color: "#8295FF" }), ...PaintLayerPatch.omit({ paint: true }).shape }),
+    mutates: true,
+    run: ({ doc }, { id, kind, index, paint, ...rest }) => {
+      const n = getNode(doc, id);
+      if (["group", "instance", "image"].includes(n.type)) throw new Error(`id: "${n.name}" is ${n.type === "group" ? "a" : "an"} ${n.type}, only shapes and text have fills and strokes`);
+      if (n.paints.length >= 16) throw new Error("A layer holds at most 16 extra paints, remove one with paint.remove");
+      if (kind === "fill" && Object.keys(rest).length) throw new Error(`"${Object.keys(rest)[0]}" does not apply to a fill, use kind "stroke"`);
+      const at = Math.min(index ?? n.paints.length, n.paints.length);
+      remapPaints(doc, id, (i) => (i >= at ? i + 1 : i));
+      n.paints.splice(at, 0, PaintLayerSchema.parse({ kind, paint, ...rest }) as PaintLayer);
+      return { index: at, paints: n.paints };
+    },
+  }),
+  defineCommand({
+    id: "paint.update",
+    title: "Edit fill or stroke",
+    description: 'Change an extra fill or stroke. Example: {"id":"n3","index":0,"props":{"width":4,"dash":[]}}.',
+    params: z.object({ id: Id, index: z.number().int().min(0), props: PaintLayerPatch }),
+    mutates: true,
+    run: ({ doc }, p) => {
+      const n = getNode(doc, p.id), layer = paintAt(n, p.index);
+      const bad = layer.kind === "fill" && Object.keys(p.props).find((k) => k !== "paint");
+      if (bad) throw new Error(`"${bad}" does not apply to a fill, only "paint" does`);
+      Object.assign(layer, p.props);
+      return { paints: n.paints };
+    },
+  }),
+  defineCommand({
+    id: "paint.remove",
+    title: "Remove fill or stroke",
+    description: "Remove an extra fill or stroke with its keyframes. The base ones are switched off with node.update (fill: null, stroke: null).",
+    params: z.object({ id: Id, index: z.number().int().min(0) }),
+    mutates: true,
+    run: ({ doc }, p) => {
+      const n = getNode(doc, p.id);
+      paintAt(n, p.index);
+      n.paints.splice(p.index, 1);
+      remapPaints(doc, p.id, (i) => (i === p.index ? null : i > p.index ? i - 1 : i));
+      return { paints: n.paints };
+    },
+  }),
+  defineCommand({
+    id: "paint.move",
+    title: "Arrange fill or stroke",
+    description: "Move an extra fill or stroke to another place in the list (0 = lowest). Its keyframes follow.",
+    params: z.object({ id: Id, index: z.number().int().min(0), to: z.number().int().min(0) }),
+    mutates: true,
+    run: ({ doc }, p) => {
+      const n = getNode(doc, p.id);
+      paintAt(n, p.index);
+      const order = n.paints.map((_, i) => i);
+      const to = Math.min(p.to, order.length - 1);
+      order.splice(to, 0, order.splice(p.index, 1)[0]!);
+      n.paints = order.map((i) => n.paints[i]!);
+      remapPaints(doc, p.id, (i) => (order.includes(i) ? order.indexOf(i) : null));
+      return { index: to, paints: n.paints };
     },
   }),
   defineCommand({

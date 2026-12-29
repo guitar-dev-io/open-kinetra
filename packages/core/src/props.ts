@@ -44,6 +44,7 @@ export const ANIMATABLE_PROPS = [
   "fill.color",
   "stroke.width",
   "stroke.paint.color",
+  "stroke.dashOffset",
   "blur",
   "shadow.x",
   "shadow.y",

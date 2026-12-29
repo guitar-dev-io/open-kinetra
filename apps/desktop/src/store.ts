@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { createEditor, evaluate, getProp, loadImages, resolveInstances, setTextMeasurer, StateMachineRuntime, type AnimaDocument, type NodePatchInput } from "@kinetra/core";
+import { clone, createEditor, evaluate, getProp, setProp, loadImages, resolveInstances, setTextMeasurer, StateMachineRuntime, type AnimaDocument, type NodePatchInput } from "@kinetra/core";
 
 export type Tool = "select" | "rect" | "ellipse" | "polygon" | "star" | "pen" | "text" | "hand" | "zoom";
 export type Mode = "design" | "animate";
@@ -202,7 +202,13 @@ export function patchFor(nodeId: string, prop: string, value: unknown): NodePatc
     if (rest[0] === "color") return { fill: value as string };
     return { fill: { ...(node.fill as object), [rest[0]!]: value } as never };
   }
+  if (head === "paints") {
+    const paints = clone(node.paints);
+    setProp({ paints }, prop, value);
+    return { paints };
+  }
   if (head === "stroke") {
+    if (rest.length > 1 && rest[0] === "dash") return { stroke: { dash: (node.stroke?.dash ?? []).map((d, i) => (i === Number(rest[1]) ? (value as number) : d)) } };
     if (rest.join(".") === "paint.color") return { stroke: { paint: value as string } };
     return { stroke: { [rest[0]!]: value } as never };
   }

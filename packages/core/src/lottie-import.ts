@@ -480,18 +480,22 @@ class Parser {
       // Bottom -> top. A fill with a stroke right above it over the same paths is one layer here.
       const stack = [...paints].reverse();
       for (let k = 0; k < stack.length; k++) {
-        const p = stack[k]!, above = stack[k + 1];
+        const p = stack[k]!;
         const reach = (i: number) => geo.filter((g) => g.i < i);
-        const isFill = (x: Json) => x.ty === "fl" || x.ty === "gf";
-        const pair = isFill(p.x) && above && !isFill(above.x) && reach(above.i).length === reach(p.i).length ? above : null;
-        if (pair) k++;
         const paths = reach(p.i);
         if (!paths.length) continue;
+        // Paints over the same paths share a layer. A fill closes open paths, so there it stays apart from strokes.
+        const open = paths.some((g) => g.x.ty === "sh" && !this.contour(this.read(g.x.ks, c, name).value).closed);
+        const over = [p.x];
+        for (let q = stack[k + 1]; q && over.length < 16 && reach(q.i).length === paths.length && !(open && isFill(q.x) !== isFill(p.x)) && !(isFill(q.x) && over.some((x) => isFill(x) && x.r !== q!.x.r)); q = stack[k + 1]) {
+          over.push(q.x);
+          k++;
+        }
         const trim = trims.filter((t) => t.i > paths[0]!.i);
         if (trim.length > 1) this.warn(name, "only one trim path per shape is supported");
         const made = this.geometry(paths.map((g) => g.x), c, name);
         for (const d of made) {
-          this.paint(d, isFill(p.x) ? p.x : null, pair ? pair.x : isFill(p.x) ? null : p.x, c, name);
+          this.paint(d, over, c, name);
           const tm = trim[0]?.x;
           if (tm) {
             if (tm.m === 2 && paths.length > 1) this.warn(name, "trimming paths one after another is not supported, they are trimmed together");
@@ -579,22 +583,34 @@ class Parser {
     return [d];
   }
 
-  private paint(d: Draft, fill: Json | null, stroke: Json | null, c: Comp, name: string) {
+  /** Paints over one shape, bottom to top: the first fill and stroke are the base ones, the rest go on top. */
+  private paint(d: Draft, list: Json[], c: Comp, name: string) {
     d.props.fill = { type: "none" };
     d.props.stroke = null;
-    if (fill) {
-      d.props.fill = this.readPaint(d, fill, "fill", c, name);
-      if (d.type === "path" && fill.r === 2) d.props.fillRule = "evenodd";
-      // Lottie fills open paths as if they were closed.
-      if (d.type === "path" && !d.props.closed && !stroke) d.props.closed = true;
-    }
-    if (stroke) {
-      const s: Stroke = { paint: { type: "none" }, width: 0, cap: (["butt", "round", "square"] as const)[num(stroke.lc, 1) - 1] ?? "butt", join: (["miter", "round", "bevel"] as const)[num(stroke.lj, 1) - 1] ?? "miter" };
-      d.props.stroke = s;
-      s.paint = this.readPaint(d, stroke, "stroke.paint", c, name);
-      this.bind(d, "stroke.width", stroke.w, c, name, 0, (v) => Math.max(0, v));
-      if (arr(stroke.d).length) this.warn(name, "dashed strokes are drawn solid");
-    }
+    const extra: Json[] = [];
+    list.forEach((x, i) => {
+      const base = isFill(x) ? i === 0 : i === 0 || (i === 1 && isFill(list[0]!));
+      const path = !base ? `paints.${extra.length}` : isFill(x) ? "fill" : "stroke";
+      if (!base) d.props.paints = extra;
+      if (isFill(x)) {
+        if (!base) extra.push({ kind: "fill" });
+        const at = base ? path : `${path}.paint`;
+        set(d.props, at, this.readPaint(d, x, at, c, name));
+        if (d.type === "path" && x.r === 2) d.props.fillRule = "evenodd";
+        // Lottie fills open paths as if they were closed.
+        if (d.type === "path" && !list.some((y) => !isFill(y))) d.props.closed = true;
+        return;
+      }
+      const s: Stroke = { paint: { type: "none" }, width: 0, cap: (["butt", "round", "square"] as const)[num(x.lc, 1) - 1] ?? "butt", join: (["miter", "round", "bevel"] as const)[num(x.lj, 1) - 1] ?? "miter", dash: [], dashOffset: 0 };
+      if (base) d.props.stroke = s;
+      else extra.push({ kind: "stroke", ...s });
+      set(d.props, `${path}.paint`, this.readPaint(d, x, `${path}.paint`, c, name));
+      this.bind(d, `${path}.width`, x.w, c, name, 0, (v) => Math.max(0, v));
+      const dashes = arr(x.d).filter((y) => y?.n !== "o").slice(0, 12);
+      dashes.forEach((y, n) => this.bind(d, `${path}.dash.${n}`, y.v, c, name, 0, (v) => Math.max(0, v)));
+      const off = arr(x.d).find((y) => y?.n === "o");
+      if (dashes.length && off) this.bind(d, `${path}.dashOffset`, off.v, c, name);
+    });
   }
 
   private readPaint(d: Draft, x: Json, path: string, c: Comp, name: string): Paint {
@@ -649,6 +665,7 @@ class Parser {
 const LAYER_NAMES: Record<number, string> = { 0: "Precomp", 1: "Solid", 2: "Image", 3: "Null", 4: "Shape", 5: "Text", 6: "Audio", 9: "Video", 13: "Camera", 15: "Data" };
 const PAINTS = new Set(["fl", "st", "gf", "gs"]);
 const SHAPES = new Set<NodeType>(["rect", "ellipse", "polygon", "star", "path"]);
+const isFill = (x: Json) => x.ty === "fl" || x.ty === "gf";
 const GEOMETRY = new Set(["sh", "rc", "el", "sr"]);
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));

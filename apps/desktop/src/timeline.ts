@@ -5,7 +5,7 @@ import { applyEase, easeToCubic, type AnimaDocument, type Animation, type Ease, 
 export const PROP_LABEL: Record<string, string> = {
   "transform.x": "X", "transform.y": "Y", "transform.rotation": "Rotation", "transform.scaleX": "X", "transform.scaleY": "Y", "transform.originX": "X", "transform.originY": "Y",
   opacity: "Opacity", visible: "Visible", width: "Width", height: "Height", cornerRadius: "Corner radius", radius: "Radius", innerRadius: "Inner radius", points: "Path",
-  "fill.color": "Fill", "stroke.width": "Stroke width", "stroke.paint.color": "Stroke", blur: "Blur", "shadow.x": "X", "shadow.y": "Y", "shadow.blur": "Softness", "shadow.color": "Color",
+  "fill.color": "Fill", "stroke.width": "Stroke width", "stroke.paint.color": "Stroke", "stroke.dashOffset": "Dash offset", blur: "Blur", "shadow.x": "X", "shadow.y": "Y", "shadow.blur": "Softness", "shadow.color": "Color",
   trimStart: "Start", trimEnd: "End", trimOffset: "Offset", fontSize: "Font size", letterSpacing: "Letter spacing",
 };
 const FAMILIES: [string, string[]][] = [
@@ -16,10 +16,17 @@ const FAMILIES: [string, string[]][] = [
   ["Shadow", ["shadow.x", "shadow.y", "shadow.blur", "shadow.color"]],
   ["Trim", ["trimStart", "trimEnd", "trimOffset"]],
 ];
-export const familyOf = (prop: string) => FAMILIES.find(([, props]) => props.includes(prop))?.[0] ?? PROP_LABEL[prop] ?? prop;
+/** "paints.1.dashOffset" -> "Paint 2 dash offset". */
+const paintLabel = (prop: string) => {
+  const m = /^paints\.(\d+)\.(.+)$/.exec(prop);
+  if (!m) return null;
+  const what: Record<string, string> = { "paint.color": "color", width: "width", dashOffset: "dash offset" };
+  return `Paint ${Number(m[1]) + 1} ${what[m[2]!] ?? m[2]}`;
+};
+export const familyOf = (prop: string) => FAMILIES.find(([, props]) => props.includes(prop))?.[0] ?? PROP_LABEL[prop] ?? paintLabel(prop) ?? prop;
 /** Full name of one property: "Position X", "Opacity". */
 export const propName = (prop: string) => {
-  const f = familyOf(prop), l = PROP_LABEL[prop] ?? prop;
+  const f = familyOf(prop), l = PROP_LABEL[prop] ?? paintLabel(prop) ?? prop;
   return f === l ? l : `${f} ${l}`;
 };
 
@@ -193,5 +200,5 @@ const POSITIVE = new Set(["width", "height", "radius", "innerRadius", "cornerRad
 export function legalValue(prop: string, v: number, perPixel: number): number {
   const step = 10 ** Math.floor(Math.log10(Math.max(1e-6, perPixel)));
   const r = +(Math.round(v / step) * step).toFixed(6);
-  return UNIT.has(prop) ? Math.min(1, Math.max(0, r)) : POSITIVE.has(prop) ? Math.max(0, r) : r;
+  return UNIT.has(prop) ? Math.min(1, Math.max(0, r)) : POSITIVE.has(prop) || /^paints\.\d+\.(width|dash\.\d+)$|^stroke\.dash\.\d+$/.test(prop) ? Math.max(0, r) : r;
 }

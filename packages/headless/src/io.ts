@@ -41,6 +41,9 @@ export interface ExportOptions {
   animation?: string;
   scale?: number;
   fps?: number;
+  /** Part of the clip for video formats, seconds. */
+  from?: number;
+  to?: number;
   loops?: number;
 }
 
@@ -65,7 +68,7 @@ export async function exportTo(doc: AnimaDocument, path: string, opts: ExportOpt
     case "png":
       return write(await renderPng(doc, { time: opts.time, animation: opts.animation, scale: opts.scale }));
     default: {
-      const r = await renderVideo(doc, path, { animation: opts.animation, fps: opts.fps, scale: opts.scale, loops: opts.loops });
+      const r = await renderVideo(doc, path, { animation: opts.animation, fps: opts.fps, scale: opts.scale, from: opts.from, to: opts.to, loops: opts.loops });
       return { path, format, frames: r.frames, fps: r.fps };
     }
   }

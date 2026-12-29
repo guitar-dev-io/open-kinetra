@@ -176,6 +176,7 @@ export const Toolbar = memo(function Toolbar() {
       <ZoomMenu />
       <span className="grow" />
       <IconButton icon="grid" label="Artboard grid" keys="G" on={ws.grid} onClick={() => setWorkspace({ grid: !ws.grid })} />
+      <IconButton icon="magnet" label="Snapping" keys="Shift+G" on={ws.snap} onClick={() => setWorkspace({ snap: !ws.snap })} />
       <span className="vr" />
       <IconButton icon="panelLeft" label="Layers panel" on={sideShown("left", narrow)} onClick={() => showSide("left", !sideShown("left"))} />
       <IconButton icon="panelBottom" label="Timeline panel" on={ws.bottom} onClick={() => setWorkspace({ bottom: !ws.bottom })} />

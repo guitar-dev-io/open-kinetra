@@ -9,7 +9,7 @@ import { tip } from "../ui/Tooltip";
 import { setWorkspace, useWorkspace } from "../workspace";
 import { Assistant } from "./Assistant";
 import { EaseEditor } from "./EaseEditor";
-import { PaintEditor, PaintType } from "./PaintEditor";
+import { PaintEditor, PaintType, StrokeOptions } from "./PaintEditor";
 
 export const RightPanel = memo(function RightPanel() {
   const { rightTab } = useWorkspace();
@@ -207,21 +207,35 @@ function Properties() {
           {node.stroke && (
             <>
               <PaintEditor node={node} which="stroke" />
-              <div className="row">
-                {N("W", "stroke.width", { min: 0, title: "Stroke width" })}
-                <select className="sel" aria-label="Line cap" value={node.stroke.cap} onChange={(e) => run("node.update", { id, props: { stroke: { cap: e.target.value } } })}>
-                  <option value="butt">Butt cap</option>
-                  <option value="round">Round cap</option>
-                  <option value="square">Square cap</option>
-                </select>
-                <select className="sel" aria-label="Line join" value={node.stroke.join} onChange={(e) => run("node.update", { id, props: { stroke: { join: e.target.value } } })}>
-                  <option value="miter">Miter join</option>
-                  <option value="round">Round join</option>
-                  <option value="bevel">Bevel join</option>
-                </select>
-              </div>
+              <StrokeOptions node={node} which="stroke" />
             </>
           )}
+        </Section>
+      )}
+      {paintable && (
+        <Section
+          id="paints"
+          title="More paints"
+          extra={
+            <>
+              <button type="button" className="btn mini" {...tip("Add a fill on top")} onClick={() => run("paint.add", { id, kind: "fill", paint: "#8295ff80" })}>Fill</button>
+              <button type="button" className="btn mini" {...tip("Add a stroke on top")} onClick={() => run("paint.add", { id, kind: "stroke" })}>Stroke</button>
+            </>
+          }
+        >
+          {node.paints.length > 0 && [...node.paints.keys()].reverse().map((i) => (
+            <div key={i} className="paint-layer">
+              <div className="row">
+                <span className="grow">{node.paints[i]!.kind === "fill" ? "Fill" : "Stroke"} {i + 1}</span>
+                <PaintType node={node} which={i} />
+                <IconButton icon="arrowUp" size={13} className="small" label="Move up" disabled={i === node.paints.length - 1} onClick={() => run("paint.move", { id, index: i, to: i + 1 })} />
+                <IconButton icon="arrowDown" size={13} className="small" label="Move down" disabled={i === 0} onClick={() => run("paint.move", { id, index: i, to: i - 1 })} />
+                <IconButton icon="trash" size={13} className="small" label="Remove paint" onClick={() => run("paint.remove", { id, index: i })} />
+              </div>
+              <PaintEditor node={node} which={i} />
+              <StrokeOptions node={node} which={i} />
+            </div>
+          ))}
         </Section>
       )}
       {easing}
@@ -420,13 +434,14 @@ function InstanceSection({ node }: { node: Extract<AnimaNode, { type: "instance"
   const doc = editor.doc;
   const id = node.id;
   const main = doc.nodes[node.source];
-  const fields: { layer: AnimaNode; prop: "text" | "fill.color" | "stroke.paint.color"; value: string }[] = [];
+  const fields: { layer: AnimaNode; prop: string; value: string }[] = [];
   const visit = (nid: string) => {
     const n = doc.nodes[nid];
     if (!n) return;
     if (n.type === "text") fields.push({ layer: n, prop: "text", value: n.text });
     if (n.type !== "group" && n.fill.type === "solid") fields.push({ layer: n, prop: "fill.color", value: n.fill.color });
     if (n.type !== "group" && n.stroke?.paint.type === "solid") fields.push({ layer: n, prop: "stroke.paint.color", value: n.stroke.paint.color });
+    n.paints.forEach((p, i) => p.paint.type === "solid" && fields.push({ layer: n, prop: `paints.${i}.paint.color`, value: p.paint.color }));
     if (n.type === "group") n.children.forEach(visit);
   };
   if (main?.type === "group") main.children.forEach(visit);
@@ -456,7 +471,7 @@ function InstanceSection({ node }: { node: Extract<AnimaNode, { type: "instance"
         const now = String(own ?? value);
         return (
           <div key={`${layer.id}${prop}`} className="override">
-            <span className="ellipsis" title={layer.name}>{layer.name}{prop === "stroke.paint.color" ? " stroke" : ""}</span>
+            <span className="ellipsis" title={layer.name}>{layer.name}{prop === "stroke.paint.color" ? " stroke" : prop.startsWith("paints.") ? ` paint ${Number(prop.split(".")[1]) + 1}` : ""}</span>
             {prop === "text" ? (
               <div className="field">
                 <CommitInput label={`Text of ${layer.name}`} value={now} onCommit={(v) => v !== now && set(layer.id, prop, v)} />

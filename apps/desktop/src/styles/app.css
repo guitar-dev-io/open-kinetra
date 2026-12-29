@@ -214,6 +214,10 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 12p
 .ocolor { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ocolor .hex { flex: 1; min-width: 0; }
 .override { display: grid; grid-template-columns: 70px minmax(0, 1fr) 22px; align-items: center; gap: var(--s2); color: var(--text-2); }
+.field .scrub.still { cursor: default; }
+.sec > header .btn.mini + .btn.mini { margin-left: var(--s1); }
+.paint-layer { display: flex; flex-direction: column; gap: var(--s2); }
+.paint-layer + .paint-layer { padding-top: var(--s2); border-top: 1px solid var(--border); }
 .chips { display: flex; flex-wrap: wrap; gap: var(--s1); }
 .align { justify-content: space-between; }
 .attrib { padding: var(--s3); color: var(--text-3); font-size: 11px; line-height: 1.6; user-select: text; -webkit-user-select: text; }
@@ -417,6 +421,10 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 12p
 .formats button:disabled { opacity: 0.5; }
 .formats b, .formats small { display: block; }
 .formats small { color: var(--text-2); }
+.modal .settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: var(--s2); }
+.modal .settings label { display: flex; flex-direction: column; gap: var(--s1); color: var(--text-2); font-size: 11.5px; }
+.modal .settings .sel, .modal .settings .field { width: 100%; height: 30px; }
+.modal .problem { color: var(--danger); }
 .modal dl { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s6); margin: 0; }
 .modal dt { color: var(--text-2); font-size: 11.5px; }
 .modal dd { margin: 0; font-variant-numeric: tabular-nums; }

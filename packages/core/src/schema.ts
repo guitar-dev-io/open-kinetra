@@ -38,15 +38,19 @@ export const TransformPatch = z.strictObject({
   originY: Num.optional(),
 });
 
-export const StrokePatch = z.union([
-  z.null(),
-  ColorSchema,
-  z.strictObject({
-    paint: PaintInput.optional(),
-    width: Num.min(0).optional(),
-    join: z.enum(["miter", "round", "bevel"]).optional(),
-    cap: z.enum(["butt", "round", "square"]).optional(),
-  }),
+const Join = z.enum(["miter", "round", "bevel"]);
+const Cap = z.enum(["butt", "round", "square"]);
+const Dash = z.array(Num.min(0)).max(12);
+const StrokeFields = { paint: PaintInput.optional(), width: Num.min(0).optional(), join: Join.optional(), cap: Cap.optional(), dash: Dash.optional(), dashOffset: Num.optional() };
+
+export const StrokePatch = z.union([z.null(), ColorSchema, z.strictObject(StrokeFields)]);
+
+/** Fields of an extra fill or stroke; a fill only has `paint`. */
+export const PaintLayerPatch = z.strictObject(StrokeFields);
+
+export const PaintLayerSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("fill"), paint: PaintInput }),
+  z.strictObject({ kind: z.literal("stroke"), paint: PaintInput, width: Num.min(0).default(2), join: Join.default("round"), cap: Cap.default("round"), dash: Dash.default([]), dashOffset: Num.default(0) }),
 ]);
 
 export const ShadowPatch = z.union([
@@ -65,6 +69,7 @@ export const NodePatch = z.strictObject({
   transform: TransformPatch.optional(),
   fill: PaintInput.optional(),
   stroke: StrokePatch.optional(),
+  paints: z.array(PaintLayerSchema).max(16).optional(),
   width: Num.min(0).optional(),
   height: Num.min(0).optional(),
   cornerRadius: Num.min(0).optional(),

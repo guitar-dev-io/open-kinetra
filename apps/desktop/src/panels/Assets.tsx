@@ -26,7 +26,7 @@ function usedColors(): string[] {
       if (v.startsWith("#") && isColor(v)) count.set(v.toLowerCase(), (count.get(v.toLowerCase()) ?? 0) + 1);
     } else if (v && typeof v === "object") for (const x of Object.values(v)) visit(x);
   };
-  for (const n of Object.values(editor.doc.nodes)) visit([n.type === "group" || n.type === "instance" || n.type === "image" ? null : n.fill, n.stroke?.paint, n.shadow?.color]);
+  for (const n of Object.values(editor.doc.nodes)) visit([n.type === "group" || n.type === "instance" || n.type === "image" ? null : n.fill, n.stroke?.paint, ...n.paints.map((p) => p.paint), n.shadow?.color]);
   return [...count].sort((a, b) => b[1] - a[1]).map(([c]) => c);
 }
 

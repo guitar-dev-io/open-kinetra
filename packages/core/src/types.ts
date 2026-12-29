@@ -23,7 +23,14 @@ export interface Stroke {
   width: number;
   join: "miter" | "round" | "bevel";
   cap: "butt" | "round" | "square";
+  /** Lengths of dashes and gaps in turn, like SVG stroke-dasharray. Empty = solid. */
+  dash: number[];
+  /** Shifts the dashes along the line; animate it for marching ants. */
+  dashOffset: number;
 }
+
+/** One more fill or stroke on a layer, painted above its base `fill` and `stroke`. */
+export type PaintLayer = { kind: "fill"; paint: Paint } | ({ kind: "stroke" } & Stroke);
 
 /** Local -> parent: translate(x, y) · rotate · scale · translate(-originX, -originY). */
 export interface Transform {
@@ -63,6 +70,8 @@ interface NodeBase {
   transform: Transform;
   fill: Paint;
   stroke: Stroke | null;
+  /** Extra fills and strokes, bottom -> top, over the base ones. */
+  paints: PaintLayer[];
   /** Gaussian blur radius in document px (0 = off). */
   blur: number;
   shadow: Shadow | null;

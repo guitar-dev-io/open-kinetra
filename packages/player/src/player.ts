@@ -62,7 +62,7 @@ function inside(doc: AnimaDocument, n: AnimaNode, x: number, y: number): boolean
     if (c.closed) p.closePath();
   }
   if (contours.some((c) => c.closed) && hitCtx!.isPointInPath(p, l.x, l.y)) return true;
-  hitCtx!.lineWidth = Math.max(8, (n.stroke?.width ?? 0) + 6);
+  hitCtx!.lineWidth = Math.max(8, Math.max(n.stroke?.width ?? 0, ...(n.paints ?? []).map((p) => (p.kind === "stroke" ? p.width : 0))) + 6);
   return hitCtx!.isPointInStroke(p, l.x, l.y);
 }
 

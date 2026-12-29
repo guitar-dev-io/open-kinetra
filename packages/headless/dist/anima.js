@@ -7334,6 +7334,7 @@ var ANIMATABLE_PROPS = [
   "fill.color",
   "stroke.width",
   "stroke.paint.color",
+  "stroke.dashOffset",
   "blur",
   "shadow.x",
   "shadow.y",
@@ -7606,11 +7607,14 @@ function solid(color) {
   return { type: "solid", color };
 }
 function defaultStroke(s = {}) {
-  return { paint: solid("#0a0a0b"), width: 2, join: "round", cap: "round", ...s };
+  return { paint: solid("#0a0a0b"), width: 2, join: "round", cap: "round", dash: [], dashOffset: 0, ...s };
 }
 function nextId(doc, prefix) {
   doc.seq += 1;
   return `${prefix}${doc.seq}`;
+}
+function paintStack(node2) {
+  return [{ kind: "fill", paint: node2.fill }, ...node2.stroke ? [{ kind: "stroke", ...node2.stroke }] : [], ...node2.paints ?? []];
 }
 var TRIM = { trimStart: 0, trimEnd: 1, trimOffset: 0 };
 var TYPE_DEFAULTS = {
@@ -7624,26 +7628,28 @@ var TYPE_DEFAULTS = {
   text: { text: "Text", fontFamily: "SF Pro Display", fontSize: 64, fontWeight: 600, lineHeight: 1.2, letterSpacing: 0, align: "center" },
   image: { src: "", width: 400, height: 300 }
 };
-var BASE_DEFAULTS = { visible: true, locked: false, opacity: 1, blur: 0, shadow: null };
+var BASE_DEFAULTS = { visible: true, locked: false, opacity: 1, blur: 0, shadow: null, paints: [] };
 function makeNode(doc, type, props = {}) {
   const id = nextId(doc, "n");
   const { transform: transform2, ...rest } = props;
+  const stroke = props.stroke;
   const base = {
     id,
     name: `${type[0].toUpperCase()}${type.slice(1)} ${doc.seq}`,
     parent: null,
-    ...BASE_DEFAULTS,
+    ...structuredClone(BASE_DEFAULTS),
     transform: defaultTransform(transform2),
     fill: type === "group" || type === "instance" || type === "path" || type === "image" ? { type: "none" } : type === "text" ? solid("#0a0a0b") : solid("#FF3B2E"),
     stroke: type === "path" ? defaultStroke() : null
   };
-  return { ...base, type, ...structuredClone(TYPE_DEFAULTS[type]), ...rest, id };
+  return { ...base, type, ...structuredClone(TYPE_DEFAULTS[type]), ...rest, ...stroke ? { stroke: defaultStroke(stroke) } : {}, id };
 }
 function migrateDocument(doc) {
   doc.stateMachines ??= [];
   for (const n of Object.values(doc.nodes)) {
     const rec = n;
     for (const [k, v] of Object.entries({ ...BASE_DEFAULTS, ...TYPE_DEFAULTS[n.type] })) if (!(k in rec)) rec[k] = structuredClone(v);
+    if (n.stroke) n.stroke = { ...n.stroke, dash: n.stroke.dash ?? [], dashOffset: n.stroke.dashOffset ?? 0 };
   }
   return doc;
 }
@@ -8053,12 +8059,33 @@ function applyEffects(ctx, node2, px) {
     ctx.shadowOffsetY = node2.shadow.y * px;
   }
 }
+function setStroke(ctx, s, style) {
+  ctx.strokeStyle = style;
+  ctx.lineWidth = s.width;
+  ctx.lineJoin = s.join;
+  ctx.lineCap = s.cap;
+  ctx.setLineDash(s.dash?.some((d) => d > 0) ? s.dash : []);
+  ctx.lineDashOffset = s.dashOffset ?? 0;
+}
 function clearEffects(ctx) {
   if ("filter" in ctx) ctx.filter = "none";
   ctx.shadowColor = "rgba(0,0,0,0)";
   ctx.shadowBlur = 0;
   ctx.shadowOffsetX = 0;
   ctx.shadowOffsetY = 0;
+}
+function paintAll(ctx, node2, px, draw) {
+  for (const p of paintStack(node2)) {
+    if (p.kind === "stroke" && !(p.width > 0)) continue;
+    const style = makeStyle(ctx, p.paint);
+    if (style === null) continue;
+    if (p.kind === "stroke") setStroke(ctx, p, style);
+    else ctx.fillStyle = style;
+    if (draw(p) !== false && node2.shadow) {
+      clearEffects(ctx);
+      if (node2.blur > 0 && "filter" in ctx) ctx.filter = `blur(${node2.blur * px}px)`;
+    }
+  }
 }
 function drawNode(ctx, doc, node2, alpha, opts) {
   if (!node2.visible || node2.opacity <= 0) return;
@@ -8109,21 +8136,9 @@ function drawNode(ctx, doc, node2, alpha, opts) {
     ctx.textAlign = node2.align;
     ctx.textBaseline = "middle";
     if ("letterSpacing" in ctx) ctx.letterSpacing = `${node2.letterSpacing}px`;
-    const fill = makeStyle(ctx, node2.fill);
-    const stroke = node2.stroke && node2.stroke.width > 0 ? makeStyle(ctx, node2.stroke.paint) : null;
-    for (const l of layout.lines) {
-      if (fill !== null) {
-        ctx.fillStyle = fill;
-        ctx.fillText(l.text, l.x, l.y);
-      }
-      if (stroke !== null && node2.stroke) {
-        clearEffects(ctx);
-        ctx.strokeStyle = stroke;
-        ctx.lineWidth = node2.stroke.width;
-        ctx.lineJoin = node2.stroke.join;
-        ctx.strokeText(l.text, l.x, l.y);
-      }
-    }
+    paintAll(ctx, node2, px, (p) => {
+      for (const l of layout.lines) p.kind === "fill" ? ctx.fillText(l.text, l.x, l.y) : ctx.strokeText(l.text, l.x, l.y);
+    });
   } else {
     const contours = nodeContours(node2);
     const trimmed = isTrimmed(node2);
@@ -8131,25 +8146,11 @@ function drawNode(ctx, doc, node2, alpha, opts) {
     ctx.beginPath();
     if (trimmed) traceRuns(ctx, trimContours(contours, node2.trimStart, node2.trimEnd, node2.trimOffset));
     else traceContours(ctx, contours);
-    const fill = makeStyle(ctx, node2.fill);
-    if (fill !== null && closed) {
-      ctx.fillStyle = fill;
-      ctx.fill(node2.type === "path" ? node2.fillRule : "nonzero");
-      if (node2.shadow) {
-        clearEffects(ctx);
-        if (node2.blur > 0 && "filter" in ctx) ctx.filter = `blur(${node2.blur * px}px)`;
-      }
-    }
-    if (node2.stroke && node2.stroke.width > 0) {
-      const s = makeStyle(ctx, node2.stroke.paint);
-      if (s !== null) {
-        ctx.strokeStyle = s;
-        ctx.lineWidth = node2.stroke.width;
-        ctx.lineJoin = node2.stroke.join;
-        ctx.lineCap = node2.stroke.cap;
-        ctx.stroke();
-      }
-    }
+    paintAll(ctx, node2, px, (p) => {
+      if (p.kind === "stroke") ctx.stroke();
+      else if (closed) ctx.fill(node2.type === "path" ? node2.fillRule : "nonzero");
+      return p.kind === "stroke" || closed;
+    });
   }
   ctx.restore();
 }
@@ -8239,19 +8240,24 @@ function exportSvg(doc, time3 = 0, animation) {
       return `<g ${attrs}><g${clip}>${kids.map(emit).join("")}</g></g>`;
     }
     if (n.type === "image") return `<image ${attrs} x="${-n.width / 2}" y="${-n.height / 2}" width="${n.width}" height="${n.height}" href="${esc(n.src)}" preserveAspectRatio="none"/>`;
-    const stroke = n.stroke ? ` stroke="${svgPaint(n.stroke.paint, defs, `${n.id}-stroke`)}" stroke-width="${n.stroke.width}" stroke-linejoin="${n.stroke.join}" stroke-linecap="${n.stroke.cap}"` : "";
+    const strokeOf = (s, id2) => ` stroke="${svgPaint(s.paint, defs, id2)}" stroke-width="${s.width}" stroke-linejoin="${s.join}" stroke-linecap="${s.cap}"` + (s.dash?.some((x) => x > 0) ? ` stroke-dasharray="${s.dash.join(" ")}"${s.dashOffset ? ` stroke-dashoffset="${s.dashOffset}"` : ""}` : "");
+    const stacked = (el, closed2) => {
+      const fill = (p, id2) => closed2 ? svgPaint(p, defs, id2) : "none";
+      const base = [fill(n.fill, `${n.id}-fill`), n.stroke ? strokeOf(n.stroke, `${n.id}-stroke`) : ""];
+      if (!n.paints?.length) return el(attrs, ...base);
+      return `<g ${attrs}>${el("", ...base)}${n.paints.map((p, i) => p.kind === "fill" ? el("", fill(p.paint, `${n.id}-p${i}`), "") : el("", "none", strokeOf(p, `${n.id}-p${i}`))).join("")}</g>`;
+    };
     if (n.type === "text") {
       const l = textLayout(n);
       const anchor2 = n.align === "left" ? "start" : n.align === "right" ? "end" : "middle";
       const fam = n.fontFamily.includes(",") ? n.fontFamily : `'${n.fontFamily}', sans-serif`;
-      return `<text ${attrs} font-family="${esc(fam)}" font-size="${n.fontSize}" font-weight="${n.fontWeight}" letter-spacing="${n.letterSpacing}" text-anchor="${anchor2}" dominant-baseline="central" fill="${svgPaint(n.fill, defs, `${n.id}-fill`)}"${stroke}>${l.lines.map((ln) => `<tspan x="${f3(ln.x)}" y="${f3(ln.y)}">${esc(ln.text)}</tspan>`).join("")}</text>`;
+      return stacked((at, fill, stroke) => `<text ${at} font-family="${esc(fam)}" font-size="${n.fontSize}" font-weight="${n.fontWeight}" letter-spacing="${n.letterSpacing}" text-anchor="${anchor2}" dominant-baseline="central" fill="${fill}"${stroke}>${l.lines.map((ln) => `<tspan x="${f3(ln.x)}" y="${f3(ln.y)}">${esc(ln.text)}</tspan>`).join("")}</text>`, true);
     }
     const contours = nodeContours(n);
     const closed = contours.some((c) => c.closed);
     const dAttr = isTrimmed(n) ? runsToSvg(trimContours(contours, n.trimStart, n.trimEnd, n.trimOffset)) : contours.map((c) => contourToSvgPath(c.points, c.closed)).join("");
-    const fill = closed ? svgPaint(n.fill, defs, `${n.id}-fill`) : "none";
     const rule = n.type === "path" && n.fillRule === "evenodd" ? ` fill-rule="evenodd"` : "";
-    return `<path ${attrs} d="${dAttr}" fill="${fill}"${rule}${stroke}/>`;
+    return stacked((at, fill, stroke) => `<path ${at} d="${dAttr}" fill="${fill}"${rule}${stroke}/>`, closed);
   };
   const body = d.root.map(emit).join("");
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${d.width}" height="${d.height}" viewBox="0 0 ${d.width} ${d.height}">` + (defs.length ? `<defs>${defs.join("")}</defs>` : "") + `<rect width="100%" height="100%" fill="${svgColor(d.background)}"/>${body}</svg>`;
@@ -8350,17 +8356,30 @@ function alphaProp(ctx, track, value) {
   return prop(ctx, [{ track: still2 ? void 0 : { ...track, keys }, value: keys?.[0]?.value ?? alpha(value) }], (v) => v[0] * 100);
 }
 function paintItems(ctx, node2) {
-  const items = [];
-  const s = node2.stroke;
-  if (s && s.width > 0 && s.paint.type !== "none") {
-    const base = { o: { a: 0, k: 100 }, w: prop(ctx, [{ track: trackFor(ctx, node2.id, "stroke.width"), value: s.width }], (v) => v[0]), lc: LINE_CAP[s.cap], lj: LINE_JOIN[s.join], ml: 4 };
-    if (s.paint.type === "solid") items.push({ ty: "st", nm: "Stroke", ...base, o: alphaProp(ctx, trackFor(ctx, node2.id, "stroke.paint.color"), s.paint.color), c: colorProp(ctx, trackFor(ctx, node2.id, "stroke.paint.color"), s.paint.color) });
-    else items.push({ ty: "gs", nm: "Stroke", ...base, ...gradient(s.paint) });
-  }
   const isClosed = node2.type !== "path" || node2.closed || node2.subpaths.some((c) => c.closed);
   const r = node2.type === "path" && node2.fillRule === "evenodd" ? 2 : 1;
-  if (isClosed && node2.fill.type === "solid") items.push({ ty: "fl", nm: "Fill", o: alphaProp(ctx, trackFor(ctx, node2.id, "fill.color"), node2.fill.color), r, c: colorProp(ctx, trackFor(ctx, node2.id, "fill.color"), node2.fill.color) });
-  else if (isClosed && (node2.fill.type === "linear" || node2.fill.type === "radial")) items.push({ ty: "gf", nm: "Fill", o: { a: 0, k: 100 }, r, ...gradient(node2.fill) });
+  const items = [];
+  const add = (p, path) => {
+    const color = p.kind === "fill" && path === "fill" ? "fill.color" : `${path}.paint.color`;
+    if (p.paint.type === "none" || p.kind === "fill" && !isClosed || p.kind === "stroke" && !(p.width > 0) && !trackFor(ctx, node2.id, `${path}.width`)) return;
+    const nm = p.kind === "fill" ? "Fill" : "Stroke";
+    const tr = (key, value) => prop(ctx, [{ track: trackFor(ctx, node2.id, `${path}.${key}`), value }], (v) => v[0]);
+    const line = p.kind === "fill" ? { r } : { w: tr("width", p.width), lc: LINE_CAP[p.cap], lj: LINE_JOIN[p.join], ml: 4 };
+    if (p.kind === "stroke" && p.dash.some((d) => d > 0)) {
+      const n = p.dash.length % 2 ? p.dash.length * 2 : p.dash.length;
+      line.d = [
+        ...Array.from({ length: n }, (_, i) => ({ n: i % 2 ? "g" : "d", nm: i % 2 ? "gap" : "dash", v: tr(`dash.${i % p.dash.length}`, p.dash[i % p.dash.length]) })),
+        { n: "o", nm: "offset", v: tr("dashOffset", p.dashOffset) }
+      ];
+    }
+    if (p.paint.type === "solid") {
+      const t = trackFor(ctx, node2.id, color);
+      items.unshift({ ty: p.kind === "fill" ? "fl" : "st", nm, ...line, o: alphaProp(ctx, t, p.paint.color), c: colorProp(ctx, t, p.paint.color) });
+    } else items.unshift({ ty: p.kind === "fill" ? "gf" : "gs", nm, ...line, o: { a: 0, k: 100 }, ...gradient(p.paint) });
+  };
+  add({ kind: "fill", paint: node2.fill }, "fill");
+  if (node2.stroke) add({ kind: "stroke", ...node2.stroke }, "stroke");
+  node2.paints.forEach((p, i) => add(p, `paints.${i}`));
   return items;
 }
 function trimItem(ctx, node2) {
@@ -9002,18 +9021,21 @@ var Parser = class {
       const trims = [...styles.filter((s) => s.x.ty === "tm").map((s) => ({ x: s.x, i: s.i })), ...outer.filter((x) => x.ty === "tm").map((x) => ({ x, i: Infinity }))];
       const stack = [...paints].reverse();
       for (let k = 0; k < stack.length; k++) {
-        const p = stack[k], above = stack[k + 1];
+        const p = stack[k];
         const reach = (i) => geo.filter((g) => g.i < i);
-        const isFill = (x) => x.ty === "fl" || x.ty === "gf";
-        const pair = isFill(p.x) && above && !isFill(above.x) && reach(above.i).length === reach(p.i).length ? above : null;
-        if (pair) k++;
         const paths = reach(p.i);
         if (!paths.length) continue;
+        const open2 = paths.some((g) => g.x.ty === "sh" && !this.contour(this.read(g.x.ks, c, name).value).closed);
+        const over = [p.x];
+        for (let q = stack[k + 1]; q && over.length < 16 && reach(q.i).length === paths.length && !(open2 && isFill(q.x) !== isFill(p.x)) && !(isFill(q.x) && over.some((x) => isFill(x) && x.r !== q.x.r)); q = stack[k + 1]) {
+          over.push(q.x);
+          k++;
+        }
         const trim = trims.filter((t) => t.i > paths[0].i);
         if (trim.length > 1) this.warn(name, "only one trim path per shape is supported");
         const made = this.geometry(paths.map((g) => g.x), c, name);
         for (const d of made) {
-          this.paint(d, isFill(p.x) ? p.x : null, pair ? pair.x : isFill(p.x) ? null : p.x, c, name);
+          this.paint(d, over, c, name);
           const tm = trim[0]?.x;
           if (tm) {
             if (tm.m === 2 && paths.length > 1) this.warn(name, "trimming paths one after another is not supported, they are trimmed together");
@@ -9094,21 +9116,33 @@ var Parser = class {
     if (head.tracks.has("points")) d.tracks.set("points", head.tracks.get("points"));
     return [d];
   }
-  paint(d, fill, stroke, c, name) {
+  /** Paints over one shape, bottom to top: the first fill and stroke are the base ones, the rest go on top. */
+  paint(d, list, c, name) {
     d.props.fill = { type: "none" };
     d.props.stroke = null;
-    if (fill) {
-      d.props.fill = this.readPaint(d, fill, "fill", c, name);
-      if (d.type === "path" && fill.r === 2) d.props.fillRule = "evenodd";
-      if (d.type === "path" && !d.props.closed && !stroke) d.props.closed = true;
-    }
-    if (stroke) {
-      const s = { paint: { type: "none" }, width: 0, cap: ["butt", "round", "square"][num(stroke.lc, 1) - 1] ?? "butt", join: ["miter", "round", "bevel"][num(stroke.lj, 1) - 1] ?? "miter" };
-      d.props.stroke = s;
-      s.paint = this.readPaint(d, stroke, "stroke.paint", c, name);
-      this.bind(d, "stroke.width", stroke.w, c, name, 0, (v) => Math.max(0, v));
-      if (arr(stroke.d).length) this.warn(name, "dashed strokes are drawn solid");
-    }
+    const extra = [];
+    list.forEach((x, i) => {
+      const base = isFill(x) ? i === 0 : i === 0 || i === 1 && isFill(list[0]);
+      const path = !base ? `paints.${extra.length}` : isFill(x) ? "fill" : "stroke";
+      if (!base) d.props.paints = extra;
+      if (isFill(x)) {
+        if (!base) extra.push({ kind: "fill" });
+        const at = base ? path : `${path}.paint`;
+        set(d.props, at, this.readPaint(d, x, at, c, name));
+        if (d.type === "path" && x.r === 2) d.props.fillRule = "evenodd";
+        if (d.type === "path" && !list.some((y) => !isFill(y))) d.props.closed = true;
+        return;
+      }
+      const s = { paint: { type: "none" }, width: 0, cap: ["butt", "round", "square"][num(x.lc, 1) - 1] ?? "butt", join: ["miter", "round", "bevel"][num(x.lj, 1) - 1] ?? "miter", dash: [], dashOffset: 0 };
+      if (base) d.props.stroke = s;
+      else extra.push({ kind: "stroke", ...s });
+      set(d.props, `${path}.paint`, this.readPaint(d, x, `${path}.paint`, c, name));
+      this.bind(d, `${path}.width`, x.w, c, name, 0, (v) => Math.max(0, v));
+      const dashes = arr(x.d).filter((y) => y?.n !== "o").slice(0, 12);
+      dashes.forEach((y, n) => this.bind(d, `${path}.dash.${n}`, y.v, c, name, 0, (v) => Math.max(0, v)));
+      const off = arr(x.d).find((y) => y?.n === "o");
+      if (dashes.length && off) this.bind(d, `${path}.dashOffset`, off.v, c, name);
+    });
   }
   readPaint(d, x, path, c, name) {
     const o = this.read(x.o, c, name);
@@ -9161,6 +9195,7 @@ var Parser = class {
 var LAYER_NAMES = { 0: "Precomp", 1: "Solid", 2: "Image", 3: "Null", 4: "Shape", 5: "Text", 6: "Audio", 9: "Video", 13: "Camera", 15: "Data" };
 var PAINTS = /* @__PURE__ */ new Set(["fl", "st", "gf", "gs"]);
 var SHAPES = /* @__PURE__ */ new Set(["rect", "ellipse", "polygon", "star", "path"]);
+var isFill = (x) => x.ty === "fl" || x.ty === "gf";
 var GEOMETRY = /* @__PURE__ */ new Set(["sh", "rc", "el", "sr"]);
 var clamp01 = (v) => Math.min(1, Math.max(0, v));
 var first = (v) => Array.isArray(v) ? v[0] : v;
@@ -29009,15 +29044,15 @@ var TransformPatch = external_exports.strictObject({
   originX: Num.optional(),
   originY: Num.optional()
 });
-var StrokePatch = external_exports.union([
-  external_exports.null(),
-  ColorSchema,
-  external_exports.strictObject({
-    paint: PaintInput.optional(),
-    width: Num.min(0).optional(),
-    join: external_exports.enum(["miter", "round", "bevel"]).optional(),
-    cap: external_exports.enum(["butt", "round", "square"]).optional()
-  })
+var Join = external_exports.enum(["miter", "round", "bevel"]);
+var Cap = external_exports.enum(["butt", "round", "square"]);
+var Dash = external_exports.array(Num.min(0)).max(12);
+var StrokeFields = { paint: PaintInput.optional(), width: Num.min(0).optional(), join: Join.optional(), cap: Cap.optional(), dash: Dash.optional(), dashOffset: Num.optional() };
+var StrokePatch = external_exports.union([external_exports.null(), ColorSchema, external_exports.strictObject(StrokeFields)]);
+var PaintLayerPatch = external_exports.strictObject(StrokeFields);
+var PaintLayerSchema = external_exports.discriminatedUnion("kind", [
+  external_exports.strictObject({ kind: external_exports.literal("fill"), paint: PaintInput }),
+  external_exports.strictObject({ kind: external_exports.literal("stroke"), paint: PaintInput, width: Num.min(0).default(2), join: Join.default("round"), cap: Cap.default("round"), dash: Dash.default([]), dashOffset: Num.default(0) })
 ]);
 var ShadowPatch = external_exports.union([
   external_exports.null(),
@@ -29032,6 +29067,7 @@ var NodePatch = external_exports.strictObject({
   transform: TransformPatch.optional(),
   fill: PaintInput.optional(),
   stroke: StrokePatch.optional(),
+  paints: external_exports.array(PaintLayerSchema).max(16).optional(),
   width: Num.min(0).optional(),
   height: Num.min(0).optional(),
   cornerRadius: Num.min(0).optional(),
@@ -29223,6 +29259,28 @@ function putKey(doc, anim, nodeId, prop2, key) {
   if (key.time > anim.duration) anim.duration = key.time;
   return track;
 }
+function paintAt(node2, index) {
+  const p = node2.paints[index];
+  if (!p) throw new Error(`index: "${node2.name}" has ${node2.paints.length} extra paints, so ${index} does not exist. Indexes start at 0; the base fill and stroke are changed with node.update`);
+  return p;
+}
+function remapPaints(doc, nodeId, to) {
+  const move = (prop2) => {
+    const m = /^paints\.(\d+)(\..*)$/.exec(prop2);
+    if (!m) return prop2;
+    const i = to(Number(m[1]));
+    return i === null ? null : `paints.${i}${m[2]}`;
+  };
+  for (const a of doc.animations)
+    a.tracks = a.tracks.flatMap((t) => {
+      const prop2 = t.nodeId === nodeId ? move(t.prop) : t.prop;
+      return prop2 === null ? [] : [{ ...t, prop: prop2 }];
+    });
+  for (const n of Object.values(doc.nodes)) {
+    const o = n.type === "instance" && n.overrides[nodeId];
+    if (n.type === "instance" && o) n.overrides[nodeId] = Object.fromEntries(Object.entries(o).flatMap(([k, v]) => move(k) === null ? [] : [[move(k), v]]));
+  }
+}
 var KeyClip = external_exports.object({
   format: external_exports.literal("anima-keys"),
   keys: external_exports.array(external_exports.object({ nodeId: Id, prop: external_exports.string().min(1), time: Time, value: external_exports.unknown(), ease: EaseSchema })).min(1)
@@ -29239,7 +29297,7 @@ var TYPE_FIELDS = {
   image: ["src", "width", "height"]
 };
 function applyPatch(node2, patch) {
-  const allowed = /* @__PURE__ */ new Set(["name", "visible", "locked", "opacity", "transform", "fill", "stroke", "blur", "shadow", ...TYPE_FIELDS[node2.type]]);
+  const allowed = /* @__PURE__ */ new Set(["name", "visible", "locked", "opacity", "transform", "fill", "stroke", "paints", "blur", "shadow", ...TYPE_FIELDS[node2.type]]);
   for (const [key, value] of Object.entries(patch)) {
     if (value === void 0) continue;
     if (!allowed.has(key)) throw new Error(`"${key}" does not apply to a ${node2.type} node (allowed: ${[...allowed].join(", ")})`);
@@ -29407,7 +29465,7 @@ var coreCommands = [
   defineCommand({
     id: "node.update",
     title: "Edit node",
-    description: 'Change node properties; nested objects merge (transform, stroke). fill accepts a colour string, a paint object or null. Example: {"id":"n3","props":{"opacity":0.5,"transform":{"rotation":45}}}. Edits the rest pose; use keyframe.set to animate.',
+    description: 'Change node properties; nested objects merge (transform, stroke). stroke.dash is a list of dash and gap lengths, e.g. {"stroke":{"dash":[12,8]}}. More fills and strokes: paint.add. fill accepts a colour string, a paint object or null. Example: {"id":"n3","props":{"opacity":0.5,"transform":{"rotation":45}}}. Edits the rest pose; use keyframe.set to animate.',
     params: external_exports.object({ id: Id, props: NodePatch }),
     mutates: true,
     run: ({ doc }, p) => {
@@ -29415,6 +29473,68 @@ var coreCommands = [
       applyPatch(n, p.props);
       checkInstance(doc, n);
       return { id: n.id, node: n };
+    }
+  }),
+  defineCommand({
+    id: "paint.add",
+    title: "Add fill or stroke",
+    description: 'Add another fill or stroke on top of a shape or text layer (its base ones are node props "fill" and "stroke"). Example: {"id":"n3","kind":"stroke","paint":"#8295FF","width":12,"dash":[16,10]}. Animate with keyframe.set on paints.0.paint.color, paints.0.width, paints.0.dashOffset.',
+    params: external_exports.object({ id: Id, kind: external_exports.enum(["fill", "stroke"]), index: external_exports.number().int().min(0).optional().describe("Place in the extra paints, 0 = lowest. Default: on top"), paint: PaintInput.default({ type: "solid", color: "#8295FF" }), ...PaintLayerPatch.omit({ paint: true }).shape }),
+    mutates: true,
+    run: ({ doc }, { id, kind, index, paint, ...rest }) => {
+      const n = getNode(doc, id);
+      if (["group", "instance", "image"].includes(n.type)) throw new Error(`id: "${n.name}" is ${n.type === "group" ? "a" : "an"} ${n.type}, only shapes and text have fills and strokes`);
+      if (n.paints.length >= 16) throw new Error("A layer holds at most 16 extra paints, remove one with paint.remove");
+      if (kind === "fill" && Object.keys(rest).length) throw new Error(`"${Object.keys(rest)[0]}" does not apply to a fill, use kind "stroke"`);
+      const at = Math.min(index ?? n.paints.length, n.paints.length);
+      remapPaints(doc, id, (i) => i >= at ? i + 1 : i);
+      n.paints.splice(at, 0, PaintLayerSchema.parse({ kind, paint, ...rest }));
+      return { index: at, paints: n.paints };
+    }
+  }),
+  defineCommand({
+    id: "paint.update",
+    title: "Edit fill or stroke",
+    description: 'Change an extra fill or stroke. Example: {"id":"n3","index":0,"props":{"width":4,"dash":[]}}.',
+    params: external_exports.object({ id: Id, index: external_exports.number().int().min(0), props: PaintLayerPatch }),
+    mutates: true,
+    run: ({ doc }, p) => {
+      const n = getNode(doc, p.id), layer = paintAt(n, p.index);
+      const bad = layer.kind === "fill" && Object.keys(p.props).find((k) => k !== "paint");
+      if (bad) throw new Error(`"${bad}" does not apply to a fill, only "paint" does`);
+      Object.assign(layer, p.props);
+      return { paints: n.paints };
+    }
+  }),
+  defineCommand({
+    id: "paint.remove",
+    title: "Remove fill or stroke",
+    description: "Remove an extra fill or stroke with its keyframes. The base ones are switched off with node.update (fill: null, stroke: null).",
+    params: external_exports.object({ id: Id, index: external_exports.number().int().min(0) }),
+    mutates: true,
+    run: ({ doc }, p) => {
+      const n = getNode(doc, p.id);
+      paintAt(n, p.index);
+      n.paints.splice(p.index, 1);
+      remapPaints(doc, p.id, (i) => i === p.index ? null : i > p.index ? i - 1 : i);
+      return { paints: n.paints };
+    }
+  }),
+  defineCommand({
+    id: "paint.move",
+    title: "Arrange fill or stroke",
+    description: "Move an extra fill or stroke to another place in the list (0 = lowest). Its keyframes follow.",
+    params: external_exports.object({ id: Id, index: external_exports.number().int().min(0), to: external_exports.number().int().min(0) }),
+    mutates: true,
+    run: ({ doc }, p) => {
+      const n = getNode(doc, p.id);
+      paintAt(n, p.index);
+      const order = n.paints.map((_, i) => i);
+      const to = Math.min(p.to, order.length - 1);
+      order.splice(to, 0, order.splice(p.index, 1)[0]);
+      n.paints = order.map((i) => n.paints[i]);
+      remapPaints(doc, p.id, (i) => order.includes(i) ? order.indexOf(i) : null);
+      return { index: to, paints: n.paints };
     }
   }),
   defineCommand({
@@ -30557,6 +30677,8 @@ var DEFAULT_STYLE = {
   strokeWidth: 1,
   join: "miter",
   cap: "butt",
+  dash: [],
+  dashOffset: 0,
   fillRule: "nonzero",
   fillOpacity: 1,
   strokeOpacity: 1,
@@ -30569,6 +30691,8 @@ var PRESENTATION = [
   "stroke-width",
   "stroke-linejoin",
   "stroke-linecap",
+  "stroke-dasharray",
+  "stroke-dashoffset",
   "fill-rule",
   "fill-opacity",
   "stroke-opacity",
@@ -30608,6 +30732,12 @@ function computeStyle(st, parent, d) {
   }
   if (v = get2("stroke-linejoin")) s.join = v === "round" ? "round" : v === "bevel" ? "bevel" : "miter";
   if (v = get2("stroke-linecap")) s.cap = v === "round" ? "round" : v === "square" ? "square" : "butt";
+  if (v = get2("stroke-dasharray")) {
+    const list = v === "none" ? [] : v.split(/[\s,]+/).filter(Boolean).map((x) => parseLength(x, diag(st)));
+    if (list.length <= 12 && list.every((x) => x !== null && x >= 0)) s.dash = list.some((x) => x > 0) ? list : [];
+    else st.warn(`Invalid stroke-dasharray "${v}" ignored`);
+  }
+  if (v = get2("stroke-dashoffset")) s.dashOffset = parseLength(v, diag(st)) ?? s.dashOffset;
   if (v = get2("fill-rule")) s.fillRule = v === "evenodd" ? "evenodd" : "nonzero";
   if (v = get2("fill-opacity")) s.fillOpacity = parseOpacity(v, s.fillOpacity);
   if (v = get2("stroke-opacity")) s.strokeOpacity = parseOpacity(v, s.strokeOpacity);
@@ -30783,10 +30913,11 @@ function pathNode(st, name, opacity, style, local, m) {
   const bbox = () => box === void 0 ? box = bounds(local) : box;
   const fill = resolvePaint(st, style.fill, style.fillOpacity, style.color, bbox, m);
   let stroke = null;
-  const width = style.strokeWidth * Math.sqrt(Math.abs(det(m)));
+  const k = Math.sqrt(Math.abs(det(m)));
+  const width = style.strokeWidth * k;
   if (width > 0) {
     const paint = resolvePaint(st, style.stroke, style.strokeOpacity, style.color, bbox, m);
-    if (paint.type !== "none") stroke = { paint, width, join: style.join, cap: style.cap };
+    if (paint.type !== "none") stroke = { paint, width, join: style.join, cap: style.cap, dash: style.dash.map((d) => d * k), dashOffset: style.dashOffset * k };
   }
   return { kind: "path", name, opacity, fill, stroke, fillRule: style.fillRule, contours: local.map((c) => mapContour(c, m)) };
 }
@@ -31076,7 +31207,7 @@ function svgToNodes(doc, items, parent, map2, scale) {
       subpaths: contours.slice(1).map((c) => ({ closed: c.closed, points: shift(c.points) })),
       fillRule: it.fillRule,
       fill: mapPaint(it.fill),
-      stroke: it.stroke ? { ...it.stroke, paint: mapPaint(it.stroke.paint), width: it.stroke.width * scale } : null,
+      stroke: it.stroke ? { ...it.stroke, paint: mapPaint(it.stroke.paint), width: it.stroke.width * scale, dash: it.stroke.dash.map((d) => d * scale), dashOffset: it.stroke.dashOffset * scale } : null,
       transform: { x: cx, y: cy }
     });
     insertNode(doc, n, parent);
@@ -31951,6 +32082,22 @@ var componentCommands = [
 function videoFps(format, fps) {
   return format === "gif" ? 100 / Math.max(2, Math.round(100 / fps)) : fps;
 }
+function planVideo(doc, format, o = {}) {
+  const animated = doc.animations.length > 0 && !!(o.animation ?? doc.activeAnimation);
+  const end = animated ? getAnimation(doc, o.animation ?? doc.activeAnimation).duration || 1 : 1;
+  const scale = o.scale ?? 1, loops = o.loops ?? 1;
+  if (!(scale > 0)) throw new Error("scale: must be more than 0, for example 0.5 or 2");
+  if (!Number.isInteger(loops) || loops < 1) throw new Error("loops: must be a whole number from 1");
+  if (o.fps !== void 0 && !(o.fps >= 1 && o.fps <= 240)) throw new Error("fps: must be between 1 and 240");
+  const from = o.from ?? 0, to = Math.min(o.to ?? end, end);
+  if (!(from >= 0) || !(to > from)) throw new Error(`from/to: pick a range inside the clip, 0 to ${+end.toFixed(3)} seconds, with "to" after "from"`);
+  const fps = videoFps(format, o.fps ?? doc.fps);
+  const part = Math.max(1, Math.round((to - from) * fps));
+  const whole = from === 0 && to === end;
+  const even = (v) => Math.max(2, Math.round(v * scale / 2) * 2);
+  const frames = whole ? Math.max(1, Math.round(end * loops * fps)) : part * loops;
+  return { width: even(doc.width), height: even(doc.height), fps, frames, timeAt: (f) => whole ? f / fps : from + f % part / fps };
+}
 
 // ../core/src/index.ts
 var ANIMA_VERSION = "0.2.0";
@@ -32215,12 +32362,8 @@ function sheetTimes(doc, dur, n, mode, animation) {
 }
 async function renderVideo(doc, out, opts = {}) {
   const ext = out.split(".").pop().toLowerCase();
-  const fps = videoFps(ext, opts.fps ?? doc.fps);
-  const scale = opts.scale ?? 1;
-  const w = Math.max(2, Math.round(doc.width * scale / 2) * 2);
-  const h = Math.max(2, Math.round(doc.height * scale / 2) * 2);
-  const dur = (opts.duration ?? (animDuration(doc, opts.animation) || 1)) * (opts.loops ?? 1);
-  const frames = Math.max(1, Math.round(dur * fps));
+  const plan = planVideo(doc, ext, opts);
+  const { width: w, height: h, fps, frames } = plan;
   const ffmpeg = findFfmpeg();
   await prepare(doc);
   const bt709 = ["-vf", "scale=out_color_matrix=bt709:out_range=tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"];
@@ -32244,7 +32387,7 @@ async function renderVideo(doc, out, opts = {}) {
   const ctx = canvas.getContext("2d");
   for (let f = 0; f < frames; f++) {
     ctx.clearRect(0, 0, w, h);
-    drawTo(ctx, doc, f / fps, w / doc.width, opts.animation);
+    drawTo(ctx, doc, plan.timeAt(f), w / doc.width, opts.animation ?? void 0);
     const data = ctx.getImageData(0, 0, w, h).data;
     if (!ff.stdin.write(Buffer.from(data.buffer, data.byteOffset, data.byteLength))) await new Promise((r) => ff.stdin.once("drain", r));
   }
@@ -32294,11 +32437,11 @@ async function exportTo(doc, path, opts = {}) {
     case "svg":
       return write(exportSvg(doc, opts.time ?? 0, opts.animation));
     case "html":
-      return write(embedHtml(doc, '/* Kinetra Player 0.2.0. Based on RaveAnima by Dias Zhumagaliyev: https://dias.now. MIT License */\n"use strict";var AnimaPlayer=(()=>{var z=Object.defineProperty;var Pt=Object.getOwnPropertyDescriptor;var Dt=Object.getOwnPropertyNames;var Tt=Object.prototype.hasOwnProperty;var Et=(t,e,n)=>e in t?z(t,e,{enumerable:!0,configurable:!0,writable:!0,value:n}):t[e]=n;var Nt=(t,e)=>{for(var n in e)z(t,n,{get:e[n],enumerable:!0})},It=(t,e,n,i)=>{if(e&&typeof e=="object"||typeof e=="function")for(let r of Dt(e))!Tt.call(t,r)&&r!==n&&z(t,r,{get:()=>e[r],enumerable:!(i=Pt(e,r))||i.enumerable});return t};var Ot=t=>It(z({},"__esModule",{value:!0}),t);var f=(t,e,n)=>Et(t,typeof e!="symbol"?e+"":e,n);var sn={};Nt(sn,{AnimaPlayer:()=>L,PLAYER_VERSION:()=>nn});var jt=/^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;function G(t){return typeof t=="string"&&jt.test(t)}function B(t){if(!G(t))throw new Error(`Invalid colour "${t}", expected #rrggbb or #rrggbbaa`);let e=t.slice(1);e.length<=4&&(e=[...e].map(i=>i+i).join(""));let n=i=>parseInt(e.slice(i,i+2),16);return{r:n(0),g:n(2),b:n(4),a:e.length===8?n(6)/255:1}}function Rt({r:t,g:e,b:n,a:i}){let r=o=>Math.round(Math.min(255,Math.max(0,o))).toString(16).padStart(2,"0");return`#${r(t)}${r(e)}${r(n)}${i>=1?"":r(i*255)}`}function at(t,e,n){let i=B(t),r=B(e);return Rt({r:i.r+(r.r-i.r)*n,g:i.g+(r.g-i.g)*n,b:i.b+(r.b-i.b)*n,a:i.a+(r.a-i.a)*n})}function P(t){let{r:e,g:n,b:i,a:r}=B(t);return`rgba(${e}, ${n}, ${i}, ${r})`}function N(t,e){let n=t;for(let i of e.split(".")){if(n===null||typeof n!="object")return;n=n[i]}return n}function A(t,e,n){let i=e.split("."),r=t;for(let a of i.slice(0,-1)){let s=r[a];if(s===null||typeof s!="object")throw new Error(`Property path "${e}" does not exist`);r=s}let o=i[i.length-1];if(!(o in r))throw new Error(`Property path "${e}" does not exist`);r[o]=n}function ut(t){return Array.isArray(t)&&t.every(e=>e&&typeof e=="object"&&"x"in e&&"outX"in e)}function I(t,e,n){return typeof t=="number"&&typeof e=="number"?t+(e-t)*n:G(t)&&G(e)?at(t,e,Math.min(1,Math.max(0,n))):ut(t)&&ut(e)&&t.length===e.length?t.map((i,r)=>{let o=e[r],a=s=>i[s]+(o[s]-i[s])*n;return{x:a("x"),y:a("y"),inX:a("inX"),inY:a("inY"),outX:a("outX"),outY:a("outY")}}):n>=1?e:t}function O(t){return t.type==="group"?t.children:t.type==="instance"?t.children??[]:[]}var Ft=t=>t.animation!==null||t.delay!==0||t.speed!==1;function S(t,e=null,n,i){let r=Object.values(t.nodes).filter(u=>u.type==="instance"&&!u.children&&(!i||u.id===i));if(!r.length)return t;let o={...t,nodes:{...t.nodes}},a=u=>{if(!u)return;let c=k(u);return c.type==="instance"&&delete c.children,c},s=(u,c,m)=>{u.children=[];let w=c.look(u.source);if(w?.type!=="group"||m.includes(u.source))return;u.clip=w.clip;let x=Yt(u,c),v=(b,M)=>{let p=x.look(b);if(!p)return null;let d=p.type==="group"?p.children:[];p.id=`${u.id}_${b}`,p.parent=M;let g=Object.entries(u.overrides[b]??{});for(let[y,$]of g)try{A(p,y,k($))}catch{}return o.nodes[p.id]=p,n?.set(p.id,{source:b,timed:x.timed,fixed:g.map(([y])=>y)}),p.type==="group"?p.children=d.map(y=>v(y,p.id)).filter(y=>!!y):p.type==="instance"&&s(p,x,[...m,u.source]),p.id};u.children=w.children.map(b=>v(b,u.id)).filter(b=>!!b)},l={look:u=>a(t.nodes[u]),clock:e,timed:!1};for(let u of r){let c=a(u);o.nodes[c.id]=c,s(c,l,[])}return o}function Yt(t,e){if(!Ft(t))return e;let n=e.clock;if(!n)return{...e,timed:!0};let i=t.animation!==null?n.rest.animations.find(s=>s.id===t.animation)??null:null,r=i??n.anim,o=((i?n.wall??n.time:n.time)-t.delay)*t.speed,a=r?j(r,o):0;return{timed:!0,clock:{rest:n.rest,anim:r,time:o},look:s=>{let l=n.rest.nodes[s];if(!l)return;let u=k(l);u.type==="instance"&&delete u.children;for(let c of r?.tracks??[]){if(c.nodeId!==s)continue;let m=R(c.keys,a);if(m!==void 0)try{A(u,c.prop,k(m))}catch{}}return u}}}var F={trimStart:0,trimEnd:1,trimOffset:0},Xt={group:{children:[],clip:!1,component:!1},instance:{source:"",animation:null,delay:0,speed:1,overrides:{}},rect:{width:200,height:200,cornerRadius:0,...F},ellipse:{width:200,height:200,...F},polygon:{radius:100,sides:6,...F},star:{radius:100,innerRadius:50,points:5,...F},path:{points:[],closed:!0,subpaths:[],fillRule:"nonzero",...F},text:{text:"Text",fontFamily:"SF Pro Display",fontSize:64,fontWeight:600,lineHeight:1.2,letterSpacing:0,align:"center"},image:{src:"",width:400,height:300}},Lt={visible:!0,locked:!1,opacity:1,blur:0,shadow:null};function ct(t){t.stateMachines??(t.stateMachines=[]);for(let e of Object.values(t.nodes)){let n=e;for(let[i,r]of Object.entries({...Lt,...Xt[e.type]}))i in n||(n[i]=structuredClone(r))}return t}function lt(t,e){let n=e??t.activeAnimation,i=t.animations.find(r=>r.id===n||r.name===n);if(!i)throw new Error(n?`Animation "${n}" not found`:"Document has no active animation, run anim.new first");return i}function k(t){return structuredClone(t)}var mt={easeIn:[.42,0,1,1],easeOut:[0,0,.58,1],easeInOut:[.42,0,.58,1],backIn:[.36,0,.66,-.56],backOut:[.34,1.56,.64,1],backInOut:[.68,-.6,.32,1.6]},wn=["linear","hold",...Object.keys(mt)];function zt(t){return t==="hold"?null:t==="linear"?[0,0,1,1]:typeof t=="string"?mt[t]:t.cubic}function U(t,e,n){let i=1-n;return 3*i*i*n*t+3*i*n*n*e+n*n*n}function Bt(t,e,n){let i=1-n;return 3*i*i*t+6*i*n*(e-t)+3*n*n*(1-e)}function Gt(t,e,n,i,r){if(r<=0)return 0;if(r>=1)return 1;let o=r;for(let l=0;l<8;l++){let u=U(t,n,o)-r;if(Math.abs(u)<1e-6)return U(e,i,o);let c=Bt(t,n,o);if(Math.abs(c)<1e-6)break;o-=u/c}let a=0,s=1;o=r;for(let l=0;l<40;l++){let u=U(t,n,o);if(Math.abs(u-r)<1e-7)break;u<r?a=o:s=o,o=(a+s)/2}return U(e,i,o)}function ft(t,e){let n=zt(t);return n?t==="linear"?e:Gt(n[0],n[1],n[2],n[3],e):e>=1?1:0}function j(t,e){let n=t.duration;if(n<=0)return 0;if(t.loop==="none")return Math.min(Math.max(e,0),n);if(e>=0&&e<n)return e;if(t.loop==="loop")return(e%n+n)%n;let i=(e%(2*n)+2*n)%(2*n);return i<=n?i:2*n-i}function R(t,e){if(t.length===0)return;let n=t[0];if(e<=n.time)return n.value;for(let i=0;i<t.length-1;i++){let r=t[i],o=t[i+1];if(e<o.time){let a=o.time-r.time,s=a<=0?1:(e-r.time)/a;return I(r.value,o.value,ft(r.ease,s))}}return t[t.length-1].value}function _(t,e,n){let i=k(t);if(t.animations.length===0||n===void 0&&!t.activeAnimation)return S(i,{rest:t,anim:null,time:e});let r=lt(t,n),o=j(r,e);for(let a of r.tracks)_t(i,a,o);return S(i,{rest:t,anim:r,time:r.loop==="pingpong"?e:o})}function _t(t,e,n){let i=t.nodes[e.nodeId];if(!i)return;let r=R(e.keys,n);if(r!==void 0)try{A(i,e.prop,k(r))}catch{}}var bt=[1,0,0,1,0,0];function Ut(t,e){return[t[0]*e[0]+t[2]*e[1],t[1]*e[0]+t[3]*e[1],t[0]*e[2]+t[2]*e[3],t[1]*e[2]+t[3]*e[3],t[0]*e[4]+t[2]*e[5]+t[4],t[1]*e[4]+t[3]*e[5]+t[5]]}function yt(t){let e=t[0]*t[3]-t[1]*t[2];if(Math.abs(e)<1e-12)return[...bt];let n=1/e;return[t[3]*n,-t[1]*n,-t[2]*n,t[0]*n,(t[2]*t[5]-t[3]*t[4])*n,(t[1]*t[4]-t[0]*t[5])*n]}function xt(t,e,n){return{x:t[0]*e+t[2]*n+t[4],y:t[1]*e+t[3]*n+t[5]}}function W(t){let e=t.rotation*Math.PI/180,n=Math.cos(e),i=Math.sin(e),r=n*t.scaleX,o=i*t.scaleX,a=-i*t.scaleY,s=n*t.scaleY;return[r,o,a,s,t.x-r*t.originX-a*t.originY,t.y-o*t.originX-s*t.originY]}function vt(t,e){let n=[],i=t.nodes[e];for(;i;)n.unshift(i),i=i.parent?t.nodes[i.parent]:void 0;return n.reduce((r,o)=>Ut(r,W(o.transform)),[...bt])}var V=.5522847498;function h(t,e,n=0,i=0,r=0,o=0){return{x:t,y:e,inX:n,inY:i,outX:r,outY:o}}function Wt(t){switch(t.type){case"path":return{points:t.points,closed:t.closed};case"ellipse":{let e=t.width/2,n=t.height/2,i=e*V,r=n*V;return{closed:!0,points:[h(0,-n,-i,0,i,0),h(e,0,0,-r,0,r),h(0,n,i,0,-i,0),h(-e,0,0,r,0,-r)]}}case"rect":{let e=t.width/2,n=t.height/2,i=Math.max(0,Math.min(t.cornerRadius,e,n));if(i===0)return{closed:!0,points:[h(-e,-n),h(e,-n),h(e,n),h(-e,n)]};let r=i*V;return{closed:!0,points:[h(-e+i,-n,-r,0,0,0),h(e-i,-n,0,0,r,0),h(e,-n+i,0,-r,0,0),h(e,n-i,0,0,0,r),h(e-i,n,r,0,0,0),h(-e+i,n,0,0,-r,0),h(-e,n-i,0,r,0,0),h(-e,-n+i,0,0,0,-r)]}}case"polygon":{let e=Math.max(3,Math.round(t.sides));return{closed:!0,points:Array.from({length:e},(n,i)=>{let r=-Math.PI/2+i*2*Math.PI/e;return h(Math.cos(r)*t.radius,Math.sin(r)*t.radius)})}}case"star":{let e=Math.max(2,Math.round(t.points));return{closed:!0,points:Array.from({length:e*2},(n,i)=>{let r=-Math.PI/2+i*Math.PI/e,o=i%2===0?t.radius:t.innerRadius;return h(Math.cos(r)*o,Math.sin(r)*o)})}}}}var wt=(t,e,n)=>{let i=Number(/(\\d+(?:\\.\\d+)?)px/.exec(e)?.[1]??16);return t.length*(i*.56+n)};function kt(t){wt=t}function Q(t){return`${t.fontWeight} ${t.fontSize}px ${/[\\s,]/.test(t.fontFamily)&&!t.fontFamily.includes(",")?`"${t.fontFamily}"`:t.fontFamily}`}function q(t){let e=Q(t),n=t.text.split(`\n`),i=t.fontSize*t.lineHeight,r=n.map(s=>wt(s,e,t.letterSpacing)),o=Math.max(0,...r),a=n.length*i;return{width:o,height:a,lines:n.map((s,l)=>({text:s,width:r[l],x:t.align==="left"?-o/2:t.align==="right"?o/2:0,y:-a/2+i*(l+.5)}))}}function ht(t,e){return{closed:!0,points:[h(-t/2,-e/2),h(t/2,-e/2),h(t/2,e/2),h(-t/2,e/2)]}}function Y(t){if(t.type==="group"||t.type==="instance")return[];if(t.type==="image")return[ht(t.width,t.height)];if(t.type==="text"){let n=q(t);return[ht(n.width,n.height)]}let e=Wt(t);return t.type==="path"?[e,...t.subpaths??[]]:[e]}function X(t,e,n){let i=t.length,r=e?i:i-1;for(let o=0;o<r;o++){let a=t[o],s=t[(o+1)%i];n(a,a.x+a.outX,a.y+a.outY,s.x+s.inX,s.y+s.inY,s)}}function pt(t,e,n,i,r){let o=1-r;return o*o*o*t+3*o*o*r*e+3*o*r*r*n+r*r*r*i}function dt(t){let e=[];return X(t.points,t.closed,(n,i,r,o,a,s)=>e.push({x0:n.x,y0:n.y,c1x:i,c1y:r,c2x:o,c2y:a,x1:s.x,y1:s.y})),e}var Z=24;function Ht(t){let e=[0],n=t.x0,i=t.y0,r=0;for(let o=1;o<=Z;o++){let a=o/Z,s=pt(t.x0,t.c1x,t.c2x,t.x1,a),l=pt(t.y0,t.c1y,t.c2y,t.y1,a);r+=Math.hypot(s-n,l-i),e.push(r),n=s,i=l}return e}function gt(t,e){let n=t[t.length-1];if(e<=0||n===0)return 0;if(e>=n)return 1;let i=1;for(;t[i]<e;)i++;let r=t[i-1],o=t[i];return(i-1+(e-r)/(o-r||1))/Z}function Kt(t,e,n){let r=(d=>{let g=1-d,y=g*t.x0+d*t.c1x,$=g*t.y0+d*t.c1y,C=g*t.c1x+d*t.c2x,D=g*t.c1y+d*t.c2y,T=g*t.c2x+d*t.x1,E=g*t.c2y+d*t.y1,it=g*y+d*C,rt=g*$+d*D,ot=g*C+d*T,st=g*D+d*E;return{ax:y,ay:$,cx:T,cy:E,dx:it,dy:rt,ex:ot,ey:st,x:g*it+d*ot,y:g*rt+d*st}})(e),o={x0:r.x,y0:r.y,c1x:r.ex,c1y:r.ey,c2x:r.cx,c2y:r.cy,x1:t.x1,y1:t.y1},a=e>=1?0:(n-e)/(1-e),s=1-a,l=s*o.x0+a*o.c1x,u=s*o.y0+a*o.c1y,c=s*o.c1x+a*o.c2x,m=s*o.c1y+a*o.c2y,w=s*o.c2x+a*o.x1,x=s*o.c2y+a*o.y1,v=s*l+a*c,b=s*u+a*m,M=s*c+a*w,p=s*m+a*x;return{x0:o.x0,y0:o.y0,c1x:l,c1y:u,c2x:v,c2y:b,x1:s*v+a*M,y1:s*b+a*p}}function $t(t,e,n,i){let r=[],o=Math.min(e,n),a=Math.max(e,n);if(a-o>=1-1e-9&&i%1===0)return t.map(dt);if(a-o<=1e-9)return[];o+=i,a+=i;let s=Math.floor(o);o-=s,a-=s;let l=a<=1?[[o,a]]:[[o,1],[0,a-1]];for(let u of t){let c=dt(u),m=c.map(Ht),w=m.map(v=>v[v.length-1]),x=w.reduce((v,b)=>v+b,0);if(x!==0)for(let[v,b]of l){let M=v*x,p=b*x,d=[],g=0;c.forEach((y,$)=>{let C=g,D=g+w[$];if(g=D,D<=M||C>=p)return;let T=gt(m[$],Math.max(0,M-C)),E=gt(m[$],Math.min(w[$],p-C));d.push(T<=0&&E>=1?y:Kt(y,T,E))}),d.length&&r.push(d)}}return r}function H(t,e){switch(e.type){case"none":return null;case"solid":return P(e.color);case"linear":{let n=t.createLinearGradient(e.from.x,e.from.y,e.to.x,e.to.y);for(let i of e.stops)n.addColorStop(Math.min(1,Math.max(0,i.offset)),P(i.color));return n}case"radial":{let n=t.createRadialGradient(e.center.x,e.center.y,0,e.center.x,e.center.y,Math.max(1e-4,e.radius));for(let i of e.stops)n.addColorStop(Math.min(1,Math.max(0,i.offset)),P(i.color));return n}}}function Jt(t,e){let n=t.getTransform?.();return n&&Math.sqrt(Math.abs(n.a*n.d-n.b*n.c))||e}function At(t,e){for(let{points:n,closed:i}of e)n.length&&(t.moveTo(n[0].x,n[0].y),X(n,i,(r,o,a,s,l,u)=>t.bezierCurveTo(o,a,s,l,u.x,u.y)),i&&t.closePath())}function Vt(t,e){for(let n of e){t.moveTo(n[0].x0,n[0].y0);for(let i of n)t.bezierCurveTo(i.c1x,i.c1y,i.c2x,i.c2y,i.x1,i.y1)}}function Zt(t){return"trimStart"in t&&(t.trimStart>0||t.trimEnd<1||(t.trimOffset??0)%1!==0)}function St(t,e,n){e.blur>0&&"filter"in t&&(t.filter=`blur(${e.blur*n}px)`),e.shadow&&(t.shadowColor=P(e.shadow.color),t.shadowBlur=e.shadow.blur*n,t.shadowOffsetX=e.shadow.x*n,t.shadowOffsetY=e.shadow.y*n)}function tt(t){"filter"in t&&(t.filter="none"),t.shadowColor="rgba(0,0,0,0)",t.shadowBlur=0,t.shadowOffsetX=0,t.shadowOffsetY=0}function nt(t,e,n,i,r){if(!n.visible||n.opacity<=0)return;t.save(),t.transform(...W(n.transform));let o=Jt(t,r.scale??1),a=i*Math.min(1,Math.max(0,n.opacity));if(n.type==="group"||n.type==="instance"){let s=O(n);if(n.clip&&s.length>1){let u=e.nodes[s[0]];u&&u.type!=="group"&&u.type!=="instance"&&(t.save(),t.transform(...W(u.transform)),t.beginPath(),At(t,Y(u)),t.restore(),t.clip(u.type==="path"?u.fillRule:"nonzero")),s=s.slice(1)}let l=n.blur>0||n.shadow;for(let u of s){let c=e.nodes[u];c&&(l?(t.save(),St(t,n,o),nt(t,e,c,a,r),t.restore()):nt(t,e,c,a,r))}t.restore();return}if(t.globalAlpha=a,St(t,n,o),n.type==="image"){let s=r.images?.get(n.src);s?t.drawImage(s,-n.width/2,-n.height/2,n.width,n.height):(t.fillStyle="rgba(10,10,11,0.06)",t.fillRect(-n.width/2,-n.height/2,n.width,n.height))}else if(n.type==="text"){let s=q(n);t.font=Q(n),t.textAlign=n.align,t.textBaseline="middle","letterSpacing"in t&&(t.letterSpacing=`${n.letterSpacing}px`);let l=H(t,n.fill),u=n.stroke&&n.stroke.width>0?H(t,n.stroke.paint):null;for(let c of s.lines)l!==null&&(t.fillStyle=l,t.fillText(c.text,c.x,c.y)),u!==null&&n.stroke&&(tt(t),t.strokeStyle=u,t.lineWidth=n.stroke.width,t.lineJoin=n.stroke.join,t.strokeText(c.text,c.x,c.y))}else{let s=Y(n),l=Zt(n),u=s.some(m=>m.closed);t.beginPath(),l?Vt(t,$t(s,n.trimStart,n.trimEnd,n.trimOffset)):At(t,s);let c=H(t,n.fill);if(c!==null&&u&&(t.fillStyle=c,t.fill(n.type==="path"?n.fillRule:"nonzero"),n.shadow&&(tt(t),n.blur>0&&"filter"in t&&(t.filter=`blur(${n.blur*o}px)`))),n.stroke&&n.stroke.width>0){let m=H(t,n.stroke.paint);m!==null&&(t.strokeStyle=m,t.lineWidth=n.stroke.width,t.lineJoin=n.stroke.join,t.lineCap=n.stroke.cap,t.stroke())}}t.restore()}function Mt(t,e,n={}){e=S(e);let i=n.scale??1;t.save(),t.setTransform(i,0,0,i,n.offsetX??0,n.offsetY??0),t.globalAlpha=1,tt(t),n.background!==!1&&(t.fillStyle=P(e.background),t.fillRect(0,0,e.width,e.height));for(let r of e.root){let o=e.nodes[r];o&&nt(t,e,o,1,n)}t.restore()}function Qt(t){return[...new Set(Object.values(t.nodes).flatMap(e=>e.type==="image"&&e.src?[e.src]:[]))]}async function Ct(t,e,n=new Map){return await Promise.all(Qt(t).filter(i=>!n.has(i)).map(async i=>{try{n.set(i,await e(i))}catch{}})),n}function qt(t,e){let n=e?t.stateMachines.find(i=>i.id===e||i.name===e):t.stateMachines[0];if(!n)throw new Error(e?`State machine "${e}" not found`:"Document has no state machine, run sm.new first");return n}function tn(t,e,n,i=1){for(let r of e.tracks){let o=t.nodes[r.nodeId];if(!o)continue;let a=R(r.keys,n);if(a!==void 0)try{A(o,r.prop,i>=1?k(a):I(N(o,r.prop),a,i))}catch{}}}var K=class{constructor(e,n){f(this,"doc",e);f(this,"sm");f(this,"inputs",new Map);f(this,"fired",new Set);f(this,"hovered",null);f(this,"current");f(this,"previous",null);f(this,"mixTime",0);f(this,"wall",0);f(this,"mixDuration",0);f(this,"history",[]);this.sm=qt(e,n);for(let r of this.sm.inputs)this.inputs.set(r.name,r.type==="trigger"?!1:r.value);let i=this.sm.states.find(r=>r.id===this.sm.initial)??this.sm.states[0];if(!i)throw new Error(`State machine "${this.sm.name}" has no states`);this.current={state:i,time:0},this.history.push(i.name),this.settle()}input(e){let n=this.sm.inputs.find(i=>i.name===e);if(!n)throw new Error(`Unknown input "${e}" (inputs: ${this.sm.inputs.map(i=>i.name).join(", ")||"none"})`);return n}setInput(e,n){let i=this.input(e);if(i.type==="trigger")return this.fire(e);this.inputs.set(e,i.type==="bool"?!!n:Number(n)),this.settle()}fire(e){let n=this.input(e);if(n.type!=="trigger")throw new Error(`"${e}" is a ${n.type} input; use setInput`);this.fired.add(e),this.settle()}anim(e){return e.animation?this.doc.animations.find(n=>n.id===e.animation)??null:null}progress(e){let n=this.anim(e.state);return!n||n.duration<=0?1:e.time/n.duration}holds(e){let n=this.inputs.get(e.input);if(e.op==="fired")return this.fired.has(e.input);let i=e.value??!0;switch(e.op){case"==":return n===i;case"!=":return n!==i;case">":return Number(n)>Number(i);case"<":return Number(n)<Number(i);case">=":return Number(n)>=Number(i);case"<=":return Number(n)<=Number(i)}}pick(){let e=this.current.state.id;for(let n of this.sm.transitions)if(!(n.from!==e&&!(n.from==="any"&&n.to!==e))&&!(n.exitTime!==null&&this.progress(this.current)<n.exitTime)&&!(!n.conditions.length&&n.exitTime===null)&&n.conditions.every(i=>this.holds(i)))return n;return null}settle(){for(let e=0;e<8;e++){let n=this.pick();if(!n)break;let i=this.sm.states.find(r=>r.id===n.to);if(!i)break;this.previous=n.duration>0?this.current:null,this.mixDuration=n.duration,this.mixTime=0,this.current={state:i,time:0},this.history.push(i.name)}this.fired.clear()}advance(e){let n=i=>i.time+=e*(i.state.speed||1);return this.wall+=e,n(this.current),this.previous&&(n(this.previous),this.mixTime+=e,this.mixTime>=this.mixDuration&&(this.previous=null)),this.settle(),!this.isSettled()}isSettled(){if(this.previous||Object.values(this.doc.nodes).some(n=>n.type==="instance"&&n.animation!==null))return!1;let e=this.anim(this.current.state);return!e||!e.tracks.length?!0:e.loop==="none"&&this.current.time>=e.duration}evaluate(){let e=s=>{let l=k(this.doc),u=this.anim(s.state);return u&&tn(l,u,j(u,s.time)),{out:l,a:u}},n=e(this.current),i=()=>S(n.out,{rest:this.doc,anim:n.a,time:this.current.time,wall:this.wall});if(!this.previous)return i();let r=e(this.previous),o=Math.min(1,this.mixTime/(this.mixDuration||1)),a=new Set([...r.a?.tracks??[],...n.a?.tracks??[]].map(s=>`${s.nodeId}\\0${s.prop}`));for(let s of a){let[l,u]=s.split("\\0"),c=r.out.nodes[l],m=n.out.nodes[l];if(!(!c||!m))try{A(m,u,I(N(c,u),N(m,u),o))}catch{}}return i()}pointer(e,n){return n?this.dispatch(e,this.chain(n)):!1}hover(e){if(e===this.hovered)return!1;let n=this.chain(this.hovered),i=this.chain(e);return this.hovered=e,this.dispatch("leave",new Set([...n].filter(r=>!i.has(r)))),this.dispatch("enter",new Set([...i].filter(r=>!n.has(r)))),!0}chain(e){let n=new Set;for(let i=e;i;i=this.doc.nodes[i]?.parent??null)n.add(i);return n}dispatch(e,n){let i=!1;for(let r of this.sm.listeners){if(r.event!==e||!n.has(r.nodeId))continue;i=!0;let o=this.sm.inputs.find(a=>a.name===r.input);o&&(r.action==="fire"||o.type==="trigger"?this.fired.add(r.input):r.action==="toggle"?this.inputs.set(r.input,!this.inputs.get(r.input)):this.inputs.set(r.input,o.type==="bool"?!!r.value:Number(r.value??0)))}return i&&this.settle(),i}interactiveNodes(){return new Set(this.sm.listeners.map(e=>e.nodeId))}};var nn="0.2.0",et=typeof document<"u"?document.createElement("canvas").getContext("2d"):null;et&&kt((t,e,n)=>(et.font=e,et.measureText(t).width+Math.max(0,t.length-1)*n));function en(t){return new Promise((e,n)=>{let i=new Image;i.crossOrigin="anonymous",i.onload=()=>e(i),i.onerror=n,i.src=t})}var J=typeof document<"u"?document.createElement("canvas").getContext("2d"):null;function rn(t,e,n){if(!J)return null;let i=null,r=(o,a,s)=>{for(let l of o){let u=t.nodes[l];if(!u)continue;let c=a&&u.visible&&u.opacity>0;if(u.type==="group"||u.type==="instance"){let m=O(u);r(u.clip?m.slice(1):m,c,s??(u.type==="instance"?l:null));continue}c&&on(t,u,e,n)&&(i=s??l)}};return r(t.root,!0,null),i}function on(t,e,n,i){let r=xt(yt(vt(t,e.id)),n,i),o=new Path2D,a=Y(e);for(let s of a)s.points.length&&(o.moveTo(s.points[0].x,s.points[0].y),X(s.points,s.closed,(l,u,c,m,w,x)=>o.bezierCurveTo(u,c,m,w,x.x,x.y)),s.closed&&o.closePath());return a.some(s=>s.closed)&&J.isPointInPath(o,r.x,r.y)?!0:(J.lineWidth=Math.max(8,(e.stroke?.width??0)+6),J.isPointInStroke(o,r.x,r.y))}var L=class extends HTMLElement{constructor(){super();f(this,"doc",null);f(this,"machine",null);f(this,"canvas",document.createElement("canvas"));f(this,"ctx",this.canvas.getContext("2d"));f(this,"images",new Map);f(this,"raf",0);f(this,"last",0);f(this,"time",0);f(this,"view",{s:1,x:0,y:0});f(this,"visible",!0);f(this,"dirty",!0);let n=this.attachShadow({mode:"open"});n.innerHTML="<style>:host{display:block;position:relative;contain:content}canvas{display:block;width:100%;height:100%;touch-action:manipulation}</style>",n.appendChild(this.canvas),this.canvas.addEventListener("pointermove",i=>this.onPointer(i,"move")),this.canvas.addEventListener("pointerdown",i=>this.onPointer(i,"down")),this.canvas.addEventListener("pointerup",i=>this.onPointer(i,"up")),this.canvas.addEventListener("pointerleave",()=>this.leave()),new ResizeObserver(()=>this.dirty=!0).observe(this),new IntersectionObserver(([i])=>this.visible=!!i?.isIntersecting).observe(this)}connectedCallback(){!this.style.aspectRatio&&this.doc&&(this.style.aspectRatio=`${this.doc.width} / ${this.doc.height}`),this.tick=this.tick.bind(this),this.raf=requestAnimationFrame(this.tick);let n=this.querySelector(\'script[type="application/anima+json"]\');n&&!this.doc&&this.load(JSON.parse(n.textContent||"{}"))}disconnectedCallback(){cancelAnimationFrame(this.raf)}attributeChangedCallback(n,i,r){n==="src"&&r&&fetch(r).then(o=>o.json()).then(o=>this.load(o),o=>console.error("anima-player:",o)),(n==="state-machine"||n==="animation")&&this.doc&&this.reset(),this.dirty=!0}load(n){this.doc=ct(n),this.style.aspectRatio||(this.style.aspectRatio=`${n.width} / ${n.height}`),Ct(this.doc,en,this.images).then(()=>this.dirty=!0),this.reset(),this.dispatchEvent(new CustomEvent("load",{detail:{name:n.name}}))}reset(){let n=this.doc,i=this.getAttribute("state-machine");this.machine=n.stateMachines?.length&&i!=="none"?new K(n,i||void 0):null,this.time=0,this.dirty=!0}setInput(n,i){this.machine?.setInput(n,i),this.dirty=!0}fire(n){this.machine?.fire(n),this.dirty=!0}get state(){return this.machine?.current.state.name??null}layout(){let n=Math.min(2,window.devicePixelRatio||1),i=this.clientWidth,r=this.clientHeight||this.clientWidth*this.doc.height/this.doc.width;(this.canvas.width!==Math.round(i*n)||this.canvas.height!==Math.round(r*n))&&(this.canvas.width=Math.round(i*n),this.canvas.height=Math.round(r*n));let a=(this.getAttribute("fit")==="cover"?Math.max:Math.min)(i/this.doc.width,r/this.doc.height);return this.view={s:a,x:(i-this.doc.width*a)/2,y:(r-this.doc.height*a)/2},n}frame(){let n=this.doc;if(this.machine)return this.machine.evaluate();let i=this.getAttribute("animation");return _(n,this.time,i||void 0)}tick(n){this.raf=requestAnimationFrame(this.tick);let i=this.last?Math.min(.1,(n-this.last)/1e3):0;if(this.last=n,!this.doc||!this.visible)return;let r=this.hasAttribute("paused"),o=!1;if(r||(this.machine?o=this.machine.advance(i):this.doc.animations.length&&(this.time+=i,o=!0)),!o&&!this.dirty)return;this.dirty=!1;let a=this.layout(),s=this.ctx;s.setTransform(1,0,0,1,0,0),s.clearRect(0,0,this.canvas.width,this.canvas.height),Mt(s,this.frame(),{scale:this.view.s*a,offsetX:this.view.x*a,offsetY:this.view.y*a,images:this.images,background:!this.hasAttribute("transparent")})}toDoc(n){let i=this.canvas.getBoundingClientRect();return{x:(n.clientX-i.left-this.view.x)/this.view.s,y:(n.clientY-i.top-this.view.y)/this.view.s}}onPointer(n,i){if(!this.machine||!this.doc)return;let r=this.toDoc(n),o=this.machine.evaluate(),a=rn(o,r.x,r.y),s=this.machine.interactiveNodes(),l=u=>{let c=u;for(;c;){if(s.has(c))return!0;c=o.nodes[c]?.parent??null}return!1};if(i==="move"){this.machine.hover(a)&&(this.dirty=!0),this.canvas.style.cursor=l(a)?"pointer":"";return}a&&(this.machine.pointer(i,a),i==="up"&&this.machine.pointer("click",a),this.dirty=!0,this.dispatchEvent(new CustomEvent("statechange",{detail:{state:this.state}})))}leave(){this.machine?.hover(null)&&(this.dirty=!0)}};f(L,"observedAttributes",["src","state-machine","animation","fit","paused"]);typeof customElements<"u"&&!customElements.get("anima-player")&&customElements.define("anima-player",L);return Ot(sn);})();\n'));
+      return write(embedHtml(doc, '/* Kinetra Player 0.2.0. Based on RaveAnima by Dias Zhumagaliyev: https://dias.now. MIT License */\n"use strict";var AnimaPlayer=(()=>{var z=Object.defineProperty;var Dt=Object.getOwnPropertyDescriptor;var Tt=Object.getOwnPropertyNames;var Et=Object.prototype.hasOwnProperty;var Nt=(t,e,n)=>e in t?z(t,e,{enumerable:!0,configurable:!0,writable:!0,value:n}):t[e]=n;var It=(t,e)=>{for(var n in e)z(t,n,{get:e[n],enumerable:!0})},Ot=(t,e,n,i)=>{if(e&&typeof e=="object"||typeof e=="function")for(let r of Tt(e))!Et.call(t,r)&&r!==n&&z(t,r,{get:()=>e[r],enumerable:!(i=Dt(e,r))||i.enumerable});return t};var jt=t=>Ot(z({},"__esModule",{value:!0}),t);var m=(t,e,n)=>Nt(t,typeof e!="symbol"?e+"":e,n);var cn={};It(cn,{AnimaPlayer:()=>X,PLAYER_VERSION:()=>on});var Rt=/^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;function G(t){return typeof t=="string"&&Rt.test(t)}function B(t){if(!G(t))throw new Error(`Invalid colour "${t}", expected #rrggbb or #rrggbbaa`);let e=t.slice(1);e.length<=4&&(e=[...e].map(i=>i+i).join(""));let n=i=>parseInt(e.slice(i,i+2),16);return{r:n(0),g:n(2),b:n(4),a:e.length===8?n(6)/255:1}}function Lt({r:t,g:e,b:n,a:i}){let r=o=>Math.round(Math.min(255,Math.max(0,o))).toString(16).padStart(2,"0");return`#${r(t)}${r(e)}${r(n)}${i>=1?"":r(i*255)}`}function ot(t,e,n){let i=B(t),r=B(e);return Lt({r:i.r+(r.r-i.r)*n,g:i.g+(r.g-i.g)*n,b:i.b+(r.b-i.b)*n,a:i.a+(r.a-i.a)*n})}function P(t){let{r:e,g:n,b:i,a:r}=B(t);return`rgba(${e}, ${n}, ${i}, ${r})`}function N(t,e){let n=t;for(let i of e.split(".")){if(n===null||typeof n!="object")return;n=n[i]}return n}function A(t,e,n){let i=e.split("."),r=t;for(let a of i.slice(0,-1)){let s=r[a];if(s===null||typeof s!="object")throw new Error(`Property path "${e}" does not exist`);r=s}let o=i[i.length-1];if(!(o in r))throw new Error(`Property path "${e}" does not exist`);r[o]=n}function st(t){return Array.isArray(t)&&t.every(e=>e&&typeof e=="object"&&"x"in e&&"outX"in e)}function I(t,e,n){return typeof t=="number"&&typeof e=="number"?t+(e-t)*n:G(t)&&G(e)?ot(t,e,Math.min(1,Math.max(0,n))):st(t)&&st(e)&&t.length===e.length?t.map((i,r)=>{let o=e[r],a=s=>i[s]+(o[s]-i[s])*n;return{x:a("x"),y:a("y"),inX:a("inX"),inY:a("inY"),outX:a("outX"),outY:a("outY")}}):n>=1?e:t}function O(t){return t.type==="group"?t.children:t.type==="instance"?t.children??[]:[]}var Ft=t=>t.animation!==null||t.delay!==0||t.speed!==1;function S(t,e=null,n,i){let r=Object.values(t.nodes).filter(u=>u.type==="instance"&&!u.children&&(!i||u.id===i));if(!r.length)return t;let o={...t,nodes:{...t.nodes}},a=u=>{if(!u)return;let c=k(u);return c.type==="instance"&&delete c.children,c},s=(u,c,h)=>{u.children=[];let w=c.look(u.source);if(w?.type!=="group"||h.includes(u.source))return;u.clip=w.clip;let x=Yt(u,c),v=(b,M)=>{let d=x.look(b);if(!d)return null;let p=d.type==="group"?d.children:[];d.id=`${u.id}_${b}`,d.parent=M;let g=Object.entries(u.overrides[b]??{});for(let[y,$]of g)try{A(d,y,k($))}catch{}return o.nodes[d.id]=d,n?.set(d.id,{source:b,timed:x.timed,fixed:g.map(([y])=>y)}),d.type==="group"?d.children=p.map(y=>v(y,d.id)).filter(y=>!!y):d.type==="instance"&&s(d,x,[...h,u.source]),d.id};u.children=w.children.map(b=>v(b,u.id)).filter(b=>!!b)},l={look:u=>a(t.nodes[u]),clock:e,timed:!1};for(let u of r){let c=a(u);o.nodes[c.id]=c,s(c,l,[])}return o}function Yt(t,e){if(!Ft(t))return e;let n=e.clock;if(!n)return{...e,timed:!0};let i=t.animation!==null?n.rest.animations.find(s=>s.id===t.animation)??null:null,r=i??n.anim,o=((i?n.wall??n.time:n.time)-t.delay)*t.speed,a=r?j(r,o):0;return{timed:!0,clock:{rest:n.rest,anim:r,time:o},look:s=>{let l=n.rest.nodes[s];if(!l)return;let u=k(l);u.type==="instance"&&delete u.children;for(let c of r?.tracks??[]){if(c.nodeId!==s)continue;let h=R(c.keys,a);if(h!==void 0)try{A(u,c.prop,k(h))}catch{}}return u}}}function at(t){return[{kind:"fill",paint:t.fill},...t.stroke?[{kind:"stroke",...t.stroke}]:[],...t.paints??[]]}var L={trimStart:0,trimEnd:1,trimOffset:0},Xt={group:{children:[],clip:!1,component:!1},instance:{source:"",animation:null,delay:0,speed:1,overrides:{}},rect:{width:200,height:200,cornerRadius:0,...L},ellipse:{width:200,height:200,...L},polygon:{radius:100,sides:6,...L},star:{radius:100,innerRadius:50,points:5,...L},path:{points:[],closed:!0,subpaths:[],fillRule:"nonzero",...L},text:{text:"Text",fontFamily:"SF Pro Display",fontSize:64,fontWeight:600,lineHeight:1.2,letterSpacing:0,align:"center"},image:{src:"",width:400,height:300}},zt={visible:!0,locked:!1,opacity:1,blur:0,shadow:null,paints:[]};function ut(t){t.stateMachines??(t.stateMachines=[]);for(let e of Object.values(t.nodes)){let n=e;for(let[i,r]of Object.entries({...zt,...Xt[e.type]}))i in n||(n[i]=structuredClone(r));e.stroke&&(e.stroke={...e.stroke,dash:e.stroke.dash??[],dashOffset:e.stroke.dashOffset??0})}return t}function ct(t,e){let n=e??t.activeAnimation,i=t.animations.find(r=>r.id===n||r.name===n);if(!i)throw new Error(n?`Animation "${n}" not found`:"Document has no active animation, run anim.new first");return i}function k(t){return structuredClone(t)}var lt={easeIn:[.42,0,1,1],easeOut:[0,0,.58,1],easeInOut:[.42,0,.58,1],backIn:[.36,0,.66,-.56],backOut:[.34,1.56,.64,1],backInOut:[.68,-.6,.32,1.6]},An=["linear","hold",...Object.keys(lt)];function Bt(t){return t==="hold"?null:t==="linear"?[0,0,1,1]:typeof t=="string"?lt[t]:t.cubic}function U(t,e,n){let i=1-n;return 3*i*i*n*t+3*i*n*n*e+n*n*n}function Gt(t,e,n){let i=1-n;return 3*i*i*t+6*i*n*(e-t)+3*n*n*(1-e)}function _t(t,e,n,i,r){if(r<=0)return 0;if(r>=1)return 1;let o=r;for(let l=0;l<8;l++){let u=U(t,n,o)-r;if(Math.abs(u)<1e-6)return U(e,i,o);let c=Gt(t,n,o);if(Math.abs(c)<1e-6)break;o-=u/c}let a=0,s=1;o=r;for(let l=0;l<40;l++){let u=U(t,n,o);if(Math.abs(u-r)<1e-7)break;u<r?a=o:s=o,o=(a+s)/2}return U(e,i,o)}function mt(t,e){let n=Bt(t);return n?t==="linear"?e:_t(n[0],n[1],n[2],n[3],e):e>=1?1:0}function j(t,e){let n=t.duration;if(n<=0)return 0;if(t.loop==="none")return Math.min(Math.max(e,0),n);if(e>=0&&e<n)return e;if(t.loop==="loop")return(e%n+n)%n;let i=(e%(2*n)+2*n)%(2*n);return i<=n?i:2*n-i}function R(t,e){if(t.length===0)return;let n=t[0];if(e<=n.time)return n.value;for(let i=0;i<t.length-1;i++){let r=t[i],o=t[i+1];if(e<o.time){let a=o.time-r.time,s=a<=0?1:(e-r.time)/a;return I(r.value,o.value,mt(r.ease,s))}}return t[t.length-1].value}function _(t,e,n){let i=k(t);if(t.animations.length===0||n===void 0&&!t.activeAnimation)return S(i,{rest:t,anim:null,time:e});let r=ct(t,n),o=j(r,e);for(let a of r.tracks)Ut(i,a,o);return S(i,{rest:t,anim:r,time:r.loop==="pingpong"?e:o})}function Ut(t,e,n){let i=t.nodes[e.nodeId];if(!i)return;let r=R(e.keys,n);if(r!==void 0)try{A(i,e.prop,k(r))}catch{}}var gt=[1,0,0,1,0,0];function Wt(t,e){return[t[0]*e[0]+t[2]*e[1],t[1]*e[0]+t[3]*e[1],t[0]*e[2]+t[2]*e[3],t[1]*e[2]+t[3]*e[3],t[0]*e[4]+t[2]*e[5]+t[4],t[1]*e[4]+t[3]*e[5]+t[5]]}function bt(t){let e=t[0]*t[3]-t[1]*t[2];if(Math.abs(e)<1e-12)return[...gt];let n=1/e;return[t[3]*n,-t[1]*n,-t[2]*n,t[0]*n,(t[2]*t[5]-t[3]*t[4])*n,(t[1]*t[4]-t[0]*t[5])*n]}function yt(t,e,n){return{x:t[0]*e+t[2]*n+t[4],y:t[1]*e+t[3]*n+t[5]}}function W(t){let e=t.rotation*Math.PI/180,n=Math.cos(e),i=Math.sin(e),r=n*t.scaleX,o=i*t.scaleX,a=-i*t.scaleY,s=n*t.scaleY;return[r,o,a,s,t.x-r*t.originX-a*t.originY,t.y-o*t.originX-s*t.originY]}function xt(t,e){let n=[],i=t.nodes[e];for(;i;)n.unshift(i),i=i.parent?t.nodes[i.parent]:void 0;return n.reduce((r,o)=>Wt(r,W(o.transform)),[...gt])}var J=.5522847498;function f(t,e,n=0,i=0,r=0,o=0){return{x:t,y:e,inX:n,inY:i,outX:r,outY:o}}function Ht(t){switch(t.type){case"path":return{points:t.points,closed:t.closed};case"ellipse":{let e=t.width/2,n=t.height/2,i=e*J,r=n*J;return{closed:!0,points:[f(0,-n,-i,0,i,0),f(e,0,0,-r,0,r),f(0,n,i,0,-i,0),f(-e,0,0,r,0,-r)]}}case"rect":{let e=t.width/2,n=t.height/2,i=Math.max(0,Math.min(t.cornerRadius,e,n));if(i===0)return{closed:!0,points:[f(-e,-n),f(e,-n),f(e,n),f(-e,n)]};let r=i*J;return{closed:!0,points:[f(-e+i,-n,-r,0,0,0),f(e-i,-n,0,0,r,0),f(e,-n+i,0,-r,0,0),f(e,n-i,0,0,0,r),f(e-i,n,r,0,0,0),f(-e+i,n,0,0,-r,0),f(-e,n-i,0,r,0,0),f(-e,-n+i,0,0,0,-r)]}}case"polygon":{let e=Math.max(3,Math.round(t.sides));return{closed:!0,points:Array.from({length:e},(n,i)=>{let r=-Math.PI/2+i*2*Math.PI/e;return f(Math.cos(r)*t.radius,Math.sin(r)*t.radius)})}}case"star":{let e=Math.max(2,Math.round(t.points));return{closed:!0,points:Array.from({length:e*2},(n,i)=>{let r=-Math.PI/2+i*Math.PI/e,o=i%2===0?t.radius:t.innerRadius;return f(Math.cos(r)*o,Math.sin(r)*o)})}}}}var vt=(t,e,n)=>{let i=Number(/(\\d+(?:\\.\\d+)?)px/.exec(e)?.[1]??16);return t.length*(i*.56+n)};function wt(t){vt=t}function Z(t){return`${t.fontWeight} ${t.fontSize}px ${/[\\s,]/.test(t.fontFamily)&&!t.fontFamily.includes(",")?`"${t.fontFamily}"`:t.fontFamily}`}function Q(t){let e=Z(t),n=t.text.split(`\n`),i=t.fontSize*t.lineHeight,r=n.map(s=>vt(s,e,t.letterSpacing)),o=Math.max(0,...r),a=n.length*i;return{width:o,height:a,lines:n.map((s,l)=>({text:s,width:r[l],x:t.align==="left"?-o/2:t.align==="right"?o/2:0,y:-a/2+i*(l+.5)}))}}function ft(t,e){return{closed:!0,points:[f(-t/2,-e/2),f(t/2,-e/2),f(t/2,e/2),f(-t/2,e/2)]}}function F(t){if(t.type==="group"||t.type==="instance")return[];if(t.type==="image")return[ft(t.width,t.height)];if(t.type==="text"){let n=Q(t);return[ft(n.width,n.height)]}let e=Ht(t);return t.type==="path"?[e,...t.subpaths??[]]:[e]}function Y(t,e,n){let i=t.length,r=e?i:i-1;for(let o=0;o<r;o++){let a=t[o],s=t[(o+1)%i];n(a,a.x+a.outX,a.y+a.outY,s.x+s.inX,s.y+s.inY,s)}}function ht(t,e,n,i,r){let o=1-r;return o*o*o*t+3*o*o*r*e+3*o*r*r*n+r*r*r*i}function dt(t){let e=[];return Y(t.points,t.closed,(n,i,r,o,a,s)=>e.push({x0:n.x,y0:n.y,c1x:i,c1y:r,c2x:o,c2y:a,x1:s.x,y1:s.y})),e}var V=24;function Kt(t){let e=[0],n=t.x0,i=t.y0,r=0;for(let o=1;o<=V;o++){let a=o/V,s=ht(t.x0,t.c1x,t.c2x,t.x1,a),l=ht(t.y0,t.c1y,t.c2y,t.y1,a);r+=Math.hypot(s-n,l-i),e.push(r),n=s,i=l}return e}function pt(t,e){let n=t[t.length-1];if(e<=0||n===0)return 0;if(e>=n)return 1;let i=1;for(;t[i]<e;)i++;let r=t[i-1],o=t[i];return(i-1+(e-r)/(o-r||1))/V}function Jt(t,e,n){let r=(p=>{let g=1-p,y=g*t.x0+p*t.c1x,$=g*t.y0+p*t.c1y,C=g*t.c1x+p*t.c2x,D=g*t.c1y+p*t.c2y,T=g*t.c2x+p*t.x1,E=g*t.c2y+p*t.y1,nt=g*y+p*C,et=g*$+p*D,it=g*C+p*T,rt=g*D+p*E;return{ax:y,ay:$,cx:T,cy:E,dx:nt,dy:et,ex:it,ey:rt,x:g*nt+p*it,y:g*et+p*rt}})(e),o={x0:r.x,y0:r.y,c1x:r.ex,c1y:r.ey,c2x:r.cx,c2y:r.cy,x1:t.x1,y1:t.y1},a=e>=1?0:(n-e)/(1-e),s=1-a,l=s*o.x0+a*o.c1x,u=s*o.y0+a*o.c1y,c=s*o.c1x+a*o.c2x,h=s*o.c1y+a*o.c2y,w=s*o.c2x+a*o.x1,x=s*o.c2y+a*o.y1,v=s*l+a*c,b=s*u+a*h,M=s*c+a*w,d=s*h+a*x;return{x0:o.x0,y0:o.y0,c1x:l,c1y:u,c2x:v,c2y:b,x1:s*v+a*M,y1:s*b+a*d}}function kt(t,e,n,i){let r=[],o=Math.min(e,n),a=Math.max(e,n);if(a-o>=1-1e-9&&i%1===0)return t.map(dt);if(a-o<=1e-9)return[];o+=i,a+=i;let s=Math.floor(o);o-=s,a-=s;let l=a<=1?[[o,a]]:[[o,1],[0,a-1]];for(let u of t){let c=dt(u),h=c.map(Kt),w=h.map(v=>v[v.length-1]),x=w.reduce((v,b)=>v+b,0);if(x!==0)for(let[v,b]of l){let M=v*x,d=b*x,p=[],g=0;c.forEach((y,$)=>{let C=g,D=g+w[$];if(g=D,D<=M||C>=d)return;let T=pt(h[$],Math.max(0,M-C)),E=pt(h[$],Math.min(w[$],d-C));p.push(T<=0&&E>=1?y:Jt(y,T,E))}),p.length&&r.push(p)}}return r}function Vt(t,e){switch(e.type){case"none":return null;case"solid":return P(e.color);case"linear":{let n=t.createLinearGradient(e.from.x,e.from.y,e.to.x,e.to.y);for(let i of e.stops)n.addColorStop(Math.min(1,Math.max(0,i.offset)),P(i.color));return n}case"radial":{let n=t.createRadialGradient(e.center.x,e.center.y,0,e.center.x,e.center.y,Math.max(1e-4,e.radius));for(let i of e.stops)n.addColorStop(Math.min(1,Math.max(0,i.offset)),P(i.color));return n}}}function Zt(t,e){let n=t.getTransform?.();return n&&Math.sqrt(Math.abs(n.a*n.d-n.b*n.c))||e}function $t(t,e){for(let{points:n,closed:i}of e)n.length&&(t.moveTo(n[0].x,n[0].y),Y(n,i,(r,o,a,s,l,u)=>t.bezierCurveTo(o,a,s,l,u.x,u.y)),i&&t.closePath())}function Qt(t,e){for(let n of e){t.moveTo(n[0].x0,n[0].y0);for(let i of n)t.bezierCurveTo(i.c1x,i.c1y,i.c2x,i.c2y,i.x1,i.y1)}}function qt(t){return"trimStart"in t&&(t.trimStart>0||t.trimEnd<1||(t.trimOffset??0)%1!==0)}function At(t,e,n){e.blur>0&&"filter"in t&&(t.filter=`blur(${e.blur*n}px)`),e.shadow&&(t.shadowColor=P(e.shadow.color),t.shadowBlur=e.shadow.blur*n,t.shadowOffsetX=e.shadow.x*n,t.shadowOffsetY=e.shadow.y*n)}function tn(t,e,n){t.strokeStyle=n,t.lineWidth=e.width,t.lineJoin=e.join,t.lineCap=e.cap,t.setLineDash(e.dash?.some(i=>i>0)?e.dash:[]),t.lineDashOffset=e.dashOffset??0}function Mt(t){"filter"in t&&(t.filter="none"),t.shadowColor="rgba(0,0,0,0)",t.shadowBlur=0,t.shadowOffsetX=0,t.shadowOffsetY=0}function St(t,e,n,i){for(let r of at(e)){if(r.kind==="stroke"&&!(r.width>0))continue;let o=Vt(t,r.paint);o!==null&&(r.kind==="stroke"?tn(t,r,o):t.fillStyle=o,i(r)!==!1&&e.shadow&&(Mt(t),e.blur>0&&"filter"in t&&(t.filter=`blur(${e.blur*n}px)`)))}}function q(t,e,n,i,r){if(!n.visible||n.opacity<=0)return;t.save(),t.transform(...W(n.transform));let o=Zt(t,r.scale??1),a=i*Math.min(1,Math.max(0,n.opacity));if(n.type==="group"||n.type==="instance"){let s=O(n);if(n.clip&&s.length>1){let u=e.nodes[s[0]];u&&u.type!=="group"&&u.type!=="instance"&&(t.save(),t.transform(...W(u.transform)),t.beginPath(),$t(t,F(u)),t.restore(),t.clip(u.type==="path"?u.fillRule:"nonzero")),s=s.slice(1)}let l=n.blur>0||n.shadow;for(let u of s){let c=e.nodes[u];c&&(l?(t.save(),At(t,n,o),q(t,e,c,a,r),t.restore()):q(t,e,c,a,r))}t.restore();return}if(t.globalAlpha=a,At(t,n,o),n.type==="image"){let s=r.images?.get(n.src);s?t.drawImage(s,-n.width/2,-n.height/2,n.width,n.height):(t.fillStyle="rgba(10,10,11,0.06)",t.fillRect(-n.width/2,-n.height/2,n.width,n.height))}else if(n.type==="text"){let s=Q(n);t.font=Z(n),t.textAlign=n.align,t.textBaseline="middle","letterSpacing"in t&&(t.letterSpacing=`${n.letterSpacing}px`),St(t,n,o,l=>{for(let u of s.lines)l.kind==="fill"?t.fillText(u.text,u.x,u.y):t.strokeText(u.text,u.x,u.y)})}else{let s=F(n),l=qt(n),u=s.some(c=>c.closed);t.beginPath(),l?Qt(t,kt(s,n.trimStart,n.trimEnd,n.trimOffset)):$t(t,s),St(t,n,o,c=>(c.kind==="stroke"?t.stroke():u&&t.fill(n.type==="path"?n.fillRule:"nonzero"),c.kind==="stroke"||u))}t.restore()}function Ct(t,e,n={}){e=S(e);let i=n.scale??1;t.save(),t.setTransform(i,0,0,i,n.offsetX??0,n.offsetY??0),t.globalAlpha=1,Mt(t),n.background!==!1&&(t.fillStyle=P(e.background),t.fillRect(0,0,e.width,e.height));for(let r of e.root){let o=e.nodes[r];o&&q(t,e,o,1,n)}t.restore()}function nn(t){return[...new Set(Object.values(t.nodes).flatMap(e=>e.type==="image"&&e.src?[e.src]:[]))]}async function Pt(t,e,n=new Map){return await Promise.all(nn(t).filter(i=>!n.has(i)).map(async i=>{try{n.set(i,await e(i))}catch{}})),n}function en(t,e){let n=e?t.stateMachines.find(i=>i.id===e||i.name===e):t.stateMachines[0];if(!n)throw new Error(e?`State machine "${e}" not found`:"Document has no state machine, run sm.new first");return n}function rn(t,e,n,i=1){for(let r of e.tracks){let o=t.nodes[r.nodeId];if(!o)continue;let a=R(r.keys,n);if(a!==void 0)try{A(o,r.prop,i>=1?k(a):I(N(o,r.prop),a,i))}catch{}}}var H=class{constructor(e,n){m(this,"doc",e);m(this,"sm");m(this,"inputs",new Map);m(this,"fired",new Set);m(this,"hovered",null);m(this,"current");m(this,"previous",null);m(this,"mixTime",0);m(this,"wall",0);m(this,"mixDuration",0);m(this,"history",[]);this.sm=en(e,n);for(let r of this.sm.inputs)this.inputs.set(r.name,r.type==="trigger"?!1:r.value);let i=this.sm.states.find(r=>r.id===this.sm.initial)??this.sm.states[0];if(!i)throw new Error(`State machine "${this.sm.name}" has no states`);this.current={state:i,time:0},this.history.push(i.name),this.settle()}input(e){let n=this.sm.inputs.find(i=>i.name===e);if(!n)throw new Error(`Unknown input "${e}" (inputs: ${this.sm.inputs.map(i=>i.name).join(", ")||"none"})`);return n}setInput(e,n){let i=this.input(e);if(i.type==="trigger")return this.fire(e);this.inputs.set(e,i.type==="bool"?!!n:Number(n)),this.settle()}fire(e){let n=this.input(e);if(n.type!=="trigger")throw new Error(`"${e}" is a ${n.type} input; use setInput`);this.fired.add(e),this.settle()}anim(e){return e.animation?this.doc.animations.find(n=>n.id===e.animation)??null:null}progress(e){let n=this.anim(e.state);return!n||n.duration<=0?1:e.time/n.duration}holds(e){let n=this.inputs.get(e.input);if(e.op==="fired")return this.fired.has(e.input);let i=e.value??!0;switch(e.op){case"==":return n===i;case"!=":return n!==i;case">":return Number(n)>Number(i);case"<":return Number(n)<Number(i);case">=":return Number(n)>=Number(i);case"<=":return Number(n)<=Number(i)}}pick(){let e=this.current.state.id;for(let n of this.sm.transitions)if(!(n.from!==e&&!(n.from==="any"&&n.to!==e))&&!(n.exitTime!==null&&this.progress(this.current)<n.exitTime)&&!(!n.conditions.length&&n.exitTime===null)&&n.conditions.every(i=>this.holds(i)))return n;return null}settle(){for(let e=0;e<8;e++){let n=this.pick();if(!n)break;let i=this.sm.states.find(r=>r.id===n.to);if(!i)break;this.previous=n.duration>0?this.current:null,this.mixDuration=n.duration,this.mixTime=0,this.current={state:i,time:0},this.history.push(i.name)}this.fired.clear()}advance(e){let n=i=>i.time+=e*(i.state.speed||1);return this.wall+=e,n(this.current),this.previous&&(n(this.previous),this.mixTime+=e,this.mixTime>=this.mixDuration&&(this.previous=null)),this.settle(),!this.isSettled()}isSettled(){if(this.previous||Object.values(this.doc.nodes).some(n=>n.type==="instance"&&n.animation!==null))return!1;let e=this.anim(this.current.state);return!e||!e.tracks.length?!0:e.loop==="none"&&this.current.time>=e.duration}evaluate(){let e=s=>{let l=k(this.doc),u=this.anim(s.state);return u&&rn(l,u,j(u,s.time)),{out:l,a:u}},n=e(this.current),i=()=>S(n.out,{rest:this.doc,anim:n.a,time:this.current.time,wall:this.wall});if(!this.previous)return i();let r=e(this.previous),o=Math.min(1,this.mixTime/(this.mixDuration||1)),a=new Set([...r.a?.tracks??[],...n.a?.tracks??[]].map(s=>`${s.nodeId}\\0${s.prop}`));for(let s of a){let[l,u]=s.split("\\0"),c=r.out.nodes[l],h=n.out.nodes[l];if(!(!c||!h))try{A(h,u,I(N(c,u),N(h,u),o))}catch{}}return i()}pointer(e,n){return n?this.dispatch(e,this.chain(n)):!1}hover(e){if(e===this.hovered)return!1;let n=this.chain(this.hovered),i=this.chain(e);return this.hovered=e,this.dispatch("leave",new Set([...n].filter(r=>!i.has(r)))),this.dispatch("enter",new Set([...i].filter(r=>!n.has(r)))),!0}chain(e){let n=new Set;for(let i=e;i;i=this.doc.nodes[i]?.parent??null)n.add(i);return n}dispatch(e,n){let i=!1;for(let r of this.sm.listeners){if(r.event!==e||!n.has(r.nodeId))continue;i=!0;let o=this.sm.inputs.find(a=>a.name===r.input);o&&(r.action==="fire"||o.type==="trigger"?this.fired.add(r.input):r.action==="toggle"?this.inputs.set(r.input,!this.inputs.get(r.input)):this.inputs.set(r.input,o.type==="bool"?!!r.value:Number(r.value??0)))}return i&&this.settle(),i}interactiveNodes(){return new Set(this.sm.listeners.map(e=>e.nodeId))}};var on="0.2.0",tt=typeof document<"u"?document.createElement("canvas").getContext("2d"):null;tt&&wt((t,e,n)=>(tt.font=e,tt.measureText(t).width+Math.max(0,t.length-1)*n));function sn(t){return new Promise((e,n)=>{let i=new Image;i.crossOrigin="anonymous",i.onload=()=>e(i),i.onerror=n,i.src=t})}var K=typeof document<"u"?document.createElement("canvas").getContext("2d"):null;function an(t,e,n){if(!K)return null;let i=null,r=(o,a,s)=>{for(let l of o){let u=t.nodes[l];if(!u)continue;let c=a&&u.visible&&u.opacity>0;if(u.type==="group"||u.type==="instance"){let h=O(u);r(u.clip?h.slice(1):h,c,s??(u.type==="instance"?l:null));continue}c&&un(t,u,e,n)&&(i=s??l)}};return r(t.root,!0,null),i}function un(t,e,n,i){let r=yt(bt(xt(t,e.id)),n,i),o=new Path2D,a=F(e);for(let s of a)s.points.length&&(o.moveTo(s.points[0].x,s.points[0].y),Y(s.points,s.closed,(l,u,c,h,w,x)=>o.bezierCurveTo(u,c,h,w,x.x,x.y)),s.closed&&o.closePath());return a.some(s=>s.closed)&&K.isPointInPath(o,r.x,r.y)?!0:(K.lineWidth=Math.max(8,Math.max(e.stroke?.width??0,...(e.paints??[]).map(s=>s.kind==="stroke"?s.width:0))+6),K.isPointInStroke(o,r.x,r.y))}var X=class extends HTMLElement{constructor(){super();m(this,"doc",null);m(this,"machine",null);m(this,"canvas",document.createElement("canvas"));m(this,"ctx",this.canvas.getContext("2d"));m(this,"images",new Map);m(this,"raf",0);m(this,"last",0);m(this,"time",0);m(this,"view",{s:1,x:0,y:0});m(this,"visible",!0);m(this,"dirty",!0);let n=this.attachShadow({mode:"open"});n.innerHTML="<style>:host{display:block;position:relative;contain:content}canvas{display:block;width:100%;height:100%;touch-action:manipulation}</style>",n.appendChild(this.canvas),this.canvas.addEventListener("pointermove",i=>this.onPointer(i,"move")),this.canvas.addEventListener("pointerdown",i=>this.onPointer(i,"down")),this.canvas.addEventListener("pointerup",i=>this.onPointer(i,"up")),this.canvas.addEventListener("pointerleave",()=>this.leave()),new ResizeObserver(()=>this.dirty=!0).observe(this),new IntersectionObserver(([i])=>this.visible=!!i?.isIntersecting).observe(this)}connectedCallback(){!this.style.aspectRatio&&this.doc&&(this.style.aspectRatio=`${this.doc.width} / ${this.doc.height}`),this.tick=this.tick.bind(this),this.raf=requestAnimationFrame(this.tick);let n=this.querySelector(\'script[type="application/anima+json"]\');n&&!this.doc&&this.load(JSON.parse(n.textContent||"{}"))}disconnectedCallback(){cancelAnimationFrame(this.raf)}attributeChangedCallback(n,i,r){n==="src"&&r&&fetch(r).then(o=>o.json()).then(o=>this.load(o),o=>console.error("anima-player:",o)),(n==="state-machine"||n==="animation")&&this.doc&&this.reset(),this.dirty=!0}load(n){this.doc=ut(n),this.style.aspectRatio||(this.style.aspectRatio=`${n.width} / ${n.height}`),Pt(this.doc,sn,this.images).then(()=>this.dirty=!0),this.reset(),this.dispatchEvent(new CustomEvent("load",{detail:{name:n.name}}))}reset(){let n=this.doc,i=this.getAttribute("state-machine");this.machine=n.stateMachines?.length&&i!=="none"?new H(n,i||void 0):null,this.time=0,this.dirty=!0}setInput(n,i){this.machine?.setInput(n,i),this.dirty=!0}fire(n){this.machine?.fire(n),this.dirty=!0}get state(){return this.machine?.current.state.name??null}layout(){let n=Math.min(2,window.devicePixelRatio||1),i=this.clientWidth,r=this.clientHeight||this.clientWidth*this.doc.height/this.doc.width;(this.canvas.width!==Math.round(i*n)||this.canvas.height!==Math.round(r*n))&&(this.canvas.width=Math.round(i*n),this.canvas.height=Math.round(r*n));let a=(this.getAttribute("fit")==="cover"?Math.max:Math.min)(i/this.doc.width,r/this.doc.height);return this.view={s:a,x:(i-this.doc.width*a)/2,y:(r-this.doc.height*a)/2},n}frame(){let n=this.doc;if(this.machine)return this.machine.evaluate();let i=this.getAttribute("animation");return _(n,this.time,i||void 0)}tick(n){this.raf=requestAnimationFrame(this.tick);let i=this.last?Math.min(.1,(n-this.last)/1e3):0;if(this.last=n,!this.doc||!this.visible)return;let r=this.hasAttribute("paused"),o=!1;if(r||(this.machine?o=this.machine.advance(i):this.doc.animations.length&&(this.time+=i,o=!0)),!o&&!this.dirty)return;this.dirty=!1;let a=this.layout(),s=this.ctx;s.setTransform(1,0,0,1,0,0),s.clearRect(0,0,this.canvas.width,this.canvas.height),Ct(s,this.frame(),{scale:this.view.s*a,offsetX:this.view.x*a,offsetY:this.view.y*a,images:this.images,background:!this.hasAttribute("transparent")})}toDoc(n){let i=this.canvas.getBoundingClientRect();return{x:(n.clientX-i.left-this.view.x)/this.view.s,y:(n.clientY-i.top-this.view.y)/this.view.s}}onPointer(n,i){if(!this.machine||!this.doc)return;let r=this.toDoc(n),o=this.machine.evaluate(),a=an(o,r.x,r.y),s=this.machine.interactiveNodes(),l=u=>{let c=u;for(;c;){if(s.has(c))return!0;c=o.nodes[c]?.parent??null}return!1};if(i==="move"){this.machine.hover(a)&&(this.dirty=!0),this.canvas.style.cursor=l(a)?"pointer":"";return}a&&(this.machine.pointer(i,a),i==="up"&&this.machine.pointer("click",a),this.dirty=!0,this.dispatchEvent(new CustomEvent("statechange",{detail:{state:this.state}})))}leave(){this.machine?.hover(null)&&(this.dirty=!0)}};m(X,"observedAttributes",["src","state-machine","animation","fit","paused"]);typeof customElements<"u"&&!customElements.get("anima-player")&&customElements.define("anima-player",X);return jt(cn);})();\n'));
     case "png":
       return write(await renderPng(doc, { time: opts.time, animation: opts.animation, scale: opts.scale }));
     default: {
-      const r = await renderVideo(doc, path, { animation: opts.animation, fps: opts.fps, scale: opts.scale, loops: opts.loops });
+      const r = await renderVideo(doc, path, { animation: opts.animation, fps: opts.fps, scale: opts.scale, from: opts.from, to: opts.to, loops: opts.loops });
       return { path, format, frames: r.frames, fps: r.fps };
     }
   }
@@ -42094,6 +42237,8 @@ Mode: ${backend.kind === "live" ? "live (driving the open Kinetra window)" : "he
         animation: external_exports.string().optional(),
         scale: external_exports.number().positive().max(8).optional(),
         fps: external_exports.number().int().min(1).max(120).optional(),
+        from: external_exports.number().min(0).optional().describe("Video formats: start of the part to export, seconds"),
+        to: external_exports.number().positive().optional().describe("Video formats: end of the part, seconds"),
         loops: external_exports.number().int().min(1).max(20).optional()
       }
     },
@@ -42196,7 +42341,7 @@ Usage ("anima" is an alias of "kinetra"):
   kinetra inspect <file.anima>
   kinetra run <file.anima> <command> [json-params]      run one command and save the file
   kinetra batch <file.anima> <steps.json | ->           run [{command, params}] as one step and save
-  kinetra export <file.anima> <out> [--time s] [--scale n] [--fps n] [--loops n]
+  kinetra export <file.anima> <out> [--time s] [--scale n] [--fps n] [--from s] [--to s] [--loops n]
                                                           out: .json (Lottie) .html (interactive) .svg .png .mp4 .webm .mov .gif .anima
   kinetra export <lottie.json> <out>                      Lottie files work as input for export, inspect and sheet
   kinetra sheet <file.anima> <out.png> [--frames 8] [--keys]
@@ -42239,6 +42384,8 @@ async function main2(argv = process.argv.slice(2)) {
       fps: { type: "string" },
       time: { type: "string" },
       scale: { type: "string" },
+      from: { type: "string" },
+      to: { type: "string" },
       loops: { type: "string" },
       frames: { type: "string" },
       filter: { type: "string" },
@@ -42297,7 +42444,7 @@ ${ATTRIBUTION}`);
     case "export": {
       const [file2, out] = rest;
       if (!file2 || !out) fail("export: usage kinetra export <file.anima> <out>");
-      return print(await exportTo(open2(file2), out, { time: num2(o.time), scale: num2(o.scale), fps: num2(o.fps), loops: num2(o.loops) }));
+      return print(await exportTo(open2(file2), out, { time: num2(o.time), scale: num2(o.scale), fps: num2(o.fps), from: num2(o.from), to: num2(o.to), loops: num2(o.loops) }));
     }
     case "sheet": {
       const [file2, out] = rest;

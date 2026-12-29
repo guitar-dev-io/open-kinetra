@@ -17,7 +17,7 @@ Usage ("anima" is an alias of "kinetra"):
   kinetra inspect <file.anima>
   kinetra run <file.anima> <command> [json-params]      run one command and save the file
   kinetra batch <file.anima> <steps.json | ->           run [{command, params}] as one step and save
-  kinetra export <file.anima> <out> [--time s] [--scale n] [--fps n] [--loops n]
+  kinetra export <file.anima> <out> [--time s] [--scale n] [--fps n] [--from s] [--to s] [--loops n]
                                                           out: .json (Lottie) .html (interactive) .svg .png .mp4 .webm .mov .gif .anima
   kinetra export <lottie.json> <out>                      Lottie files work as input for export, inspect and sheet
   kinetra sheet <file.anima> <out.png> [--frames 8] [--keys]
@@ -63,6 +63,8 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       fps: { type: "string" },
       time: { type: "string" },
       scale: { type: "string" },
+      from: { type: "string" },
+      to: { type: "string" },
       loops: { type: "string" },
       frames: { type: "string" },
       filter: { type: "string" },
@@ -121,7 +123,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     case "export": {
       const [file, out] = rest;
       if (!file || !out) fail("export: usage kinetra export <file.anima> <out>");
-      return print(await exportTo(open(file), out, { time: num(o.time), scale: num(o.scale), fps: num(o.fps), loops: num(o.loops) }));
+      return print(await exportTo(open(file), out, { time: num(o.time), scale: num(o.scale), fps: num(o.fps), from: num(o.from), to: num(o.to), loops: num(o.loops) }));
     }
     case "sheet": {
       const [file, out] = rest;

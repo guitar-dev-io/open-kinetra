@@ -142,6 +142,8 @@ export function buildServer({ backend, roots = [homedir()] }: McpOptions): McpSe
         animation: z.string().optional(),
         scale: z.number().positive().max(8).optional(),
         fps: z.number().int().min(1).max(120).optional(),
+        from: z.number().min(0).optional().describe("Video formats: start of the part to export, seconds"),
+        to: z.number().positive().optional().describe("Video formats: end of the part, seconds"),
         loops: z.number().int().min(1).max(20).optional(),
       },
     },

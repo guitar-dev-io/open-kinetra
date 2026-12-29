@@ -285,7 +285,7 @@ describe("svg import: styling", () => {
       ),
     );
     expect(p.fill).toEqual({ type: "solid", color: "#0000ff" }); // class beats tag selector
-    expect(p.stroke).toEqual({ paint: { type: "solid", color: "#ff0000" }, width: 2, join: "round", cap: "square" });
+    expect(p.stroke).toEqual({ paint: { type: "solid", color: "#ff0000" }, width: 2, join: "round", cap: "square", dash: [], dashOffset: 0 });
   });
 
   it("orders presentation attribute < stylesheet < style attribute", () => {
