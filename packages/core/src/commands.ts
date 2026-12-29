@@ -8,12 +8,38 @@ import { exportLottie } from "./lottie.js";
 import { ANIMATABLE_PROPS, getProp } from "./props.js";
 import { exportSvg } from "./render.js";
 import { ColorSchema, EaseSchema, NODE_TYPES, NodePatch, PathPointSchema } from "./schema.js";
-import type { AnimaDocument, AnimaNode, GroupNode, Stroke } from "./types.js";
+import type { AnimaDocument, AnimaNode, Animation, Ease, GroupNode, Stroke, Track } from "./types.js";
 
 const Id = z.string().min(1);
 const Time = z.number().finite().min(0);
 
 const TRIM_FIELDS = ["trimStart", "trimEnd", "trimOffset"];
+/** Check a value against the layer's property and write the key; the clip grows to reach it. */
+function putKey(doc: AnimaDocument, anim: Animation, nodeId: string, prop: string, key: { time: number; value?: unknown; ease: Ease }): Track {
+  const node = getNode(doc, nodeId);
+  if (node.type === "instance" && (prop === "delay" || prop === "speed" || prop.startsWith("overrides"))) throw new Error(`prop: "${prop}" of an instance cannot be animated. Set it with node.update or component.override`);
+  const current = getProp(node, prop);
+  if (current === undefined) throw new Error(`${node.type} node has no property "${prop}"`);
+  let value = key.value === undefined ? clone(current) : key.value;
+  if (typeof current === "number" && typeof value !== "number") throw new Error(`"${prop}" needs a number`);
+  if (typeof current === "string" && typeof value !== "string") throw new Error(`"${prop}" needs a colour string`);
+  if (prop === "points" && node.type === "path") value = z.array(PathPointSchema).parse(value);
+  let track = anim.tracks.find((t) => t.nodeId === nodeId && t.prop === prop);
+  if (!track) {
+    track = { nodeId, prop, keys: [] };
+    anim.tracks.push(track);
+  }
+  upsertKey(track, { time: key.time, value, ease: key.ease });
+  if (key.time > anim.duration) anim.duration = key.time;
+  return track;
+}
+
+/** Copied keyframes: times count from the first one. */
+const KeyClip = z.object({
+  format: z.literal("anima-keys"),
+  keys: z.array(z.object({ nodeId: Id, prop: z.string().min(1), time: Time, value: z.unknown(), ease: EaseSchema })).min(1),
+});
+
 export const TYPE_FIELDS: Record<string, string[]> = {
   group: ["clip"],
   instance: ["source", "animation", "delay", "speed"],
@@ -440,22 +466,8 @@ export const coreCommands: CommandDef[] = [
     params: z.object({ nodeId: Id, prop: z.string().min(1), time: Time, value: z.unknown().optional(), ease: EaseSchema.default("easeInOut"), animation: Id.optional() }),
     mutates: true,
     run: ({ doc }, p) => {
-      const node = getNode(doc, p.nodeId);
       const anim = getAnimation(doc, p.animation);
-      if (node.type === "instance" && (p.prop === "delay" || p.prop === "speed" || p.prop.startsWith("overrides"))) throw new Error(`prop: "${p.prop}" of an instance cannot be animated. Set it with node.update or component.override`);
-      const current = getProp(node, p.prop);
-      if (current === undefined) throw new Error(`${node.type} node has no property "${p.prop}"`);
-      let value = p.value === undefined ? clone(current) : p.value;
-      if (typeof current === "number" && typeof value !== "number") throw new Error(`"${p.prop}" needs a number`);
-      if (typeof current === "string" && typeof value !== "string") throw new Error(`"${p.prop}" needs a colour string`);
-      if (p.prop === "points" && node.type === "path") value = z.array(PathPointSchema).parse(value);
-      let track = anim.tracks.find((t) => t.nodeId === p.nodeId && t.prop === p.prop);
-      if (!track) {
-        track = { nodeId: p.nodeId, prop: p.prop, keys: [] };
-        anim.tracks.push(track);
-      }
-      upsertKey(track, { time: p.time, value, ease: p.ease });
-      if (p.time > anim.duration) anim.duration = p.time;
+      const track = putKey(doc, anim, p.nodeId, p.prop, { time: p.time, value: p.value, ease: p.ease });
       return { animation: anim.id, keys: track.keys.length };
     },
   }),
@@ -505,6 +517,59 @@ export const coreCommands: CommandDef[] = [
       upsertKey(track, { ...key, time: p.to });
       if (p.to > anim.duration) anim.duration = p.to;
       return { ok: true };
+    },
+  }),
+  defineCommand({
+    id: "keyframe.copy",
+    title: "Copy keyframes",
+    description: "Read keyframes as a clip for keyframe.paste. keys lists {nodeId, prop, time}; or give nodeId (optionally prop) for all keys of a layer.",
+    params: z.object({ keys: z.array(z.object({ nodeId: Id, prop: z.string(), time: Time })).min(1).optional(), nodeId: Id.optional(), prop: z.string().optional(), animation: Id.optional() }),
+    mutates: false,
+    run: ({ doc }, p) => {
+      const anim = getAnimation(doc, p.animation);
+      if (!p.keys && !p.nodeId) throw new Error("keys: give a list of {nodeId, prop, time}, or a nodeId to copy all its keyframes");
+      const found = p.keys
+        ? p.keys.map((r) => {
+            const key = anim.tracks.find((t) => t.nodeId === r.nodeId && t.prop === r.prop)?.keys.find((k) => Math.abs(k.time - r.time) < 1e-6);
+            if (!key) throw new Error(`No keyframe at ${r.time}s on ${r.nodeId}.${r.prop}`);
+            return { nodeId: r.nodeId, prop: r.prop, ...clone(key) };
+          })
+        : anim.tracks.filter((t) => t.nodeId === p.nodeId && (p.prop === undefined || t.prop === p.prop)).flatMap((t) => t.keys.map((k) => ({ nodeId: t.nodeId, prop: t.prop, ...clone(k) })));
+      if (!found.length) throw new Error(`nodeId: ${p.nodeId}${p.prop ? `.${p.prop}` : ""} has no keyframes in "${anim.name}"`);
+      const start = Math.min(...found.map((k) => k.time));
+      return { clip: { format: "anima-keys" as const, keys: found.map((k) => ({ ...k, time: +(k.time - start).toFixed(6) })) } };
+    },
+  }),
+  defineCommand({
+    id: "keyframe.paste",
+    title: "Paste keyframes",
+    description:
+      "Paste a clip from keyframe.copy so its first key lands on time (default: the playhead). Without nodeIds the keys go back to their own layers; with nodeIds a clip of one layer goes to each of them, and a clip of several layers needs the same number, in order. Properties a target does not have are skipped. The animation grows when needed.",
+    params: z.object({ clip: KeyClip, time: Time.optional(), nodeIds: z.array(Id).min(1).optional(), animation: Id.optional() }),
+    mutates: true,
+    run: ({ doc, editor }, p) => {
+      const anim = getAnimation(doc, p.animation);
+      const from = [...new Set(p.clip.keys.map((k) => k.nodeId))];
+      if (p.nodeIds && from.length > 1 && from.length !== p.nodeIds.length) throw new Error(`nodeIds: the clip has keys of ${from.length} layers, give ${from.length} ids or leave nodeIds out`);
+      const start = p.time ?? editor.state.time;
+      const keys: { nodeId: string; prop: string; time: number }[] = [];
+      const skipped = new Set<string>();
+      for (const k of p.clip.keys) {
+        const targets = !p.nodeIds ? [k.nodeId] : from.length > 1 ? [p.nodeIds[from.indexOf(k.nodeId)]!] : p.nodeIds;
+        for (const nodeId of targets) {
+          const node = getNode(doc, nodeId);
+          const current = getProp(node, k.prop);
+          if (current === undefined || typeof current !== typeof k.value || (Array.isArray(current) !== Array.isArray(k.value))) {
+            skipped.add(`${nodeId}.${k.prop}`);
+            continue;
+          }
+          const time = +(start + k.time).toFixed(4);
+          putKey(doc, anim, nodeId, k.prop, { time, value: clone(k.value), ease: k.ease });
+          keys.push({ nodeId, prop: k.prop, time });
+        }
+      }
+      if (!keys.length) throw new Error(`nodeIds: none of these layers has ${[...new Set(p.clip.keys.map((k) => k.prop))].join(", ")}`);
+      return { animation: anim.id, keys, ...(skipped.size ? { skipped: [...skipped] } : {}) };
     },
   }),
   defineCommand({

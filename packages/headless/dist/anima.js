@@ -860,9 +860,9 @@ var require_codegen = __commonJS({
       forOf(nameOrPrefix, iterable, forBody, varKind = scope_1.varKinds.const) {
         const name = this._scope.toName(nameOrPrefix);
         if (this.opts.es5) {
-          const arr = iterable instanceof code_1.Name ? iterable : this.var("_arr", iterable);
-          return this.forRange("_i", 0, (0, code_1._)`${arr}.length`, (i) => {
-            this.var(name, (0, code_1._)`${arr}[${i}]`);
+          const arr2 = iterable instanceof code_1.Name ? iterable : this.var("_arr", iterable);
+          return this.forRange("_i", 0, (0, code_1._)`${arr2}.length`, (i) => {
+            this.var(name, (0, code_1._)`${arr2}[${i}]`);
             forBody(name);
           });
         }
@@ -1061,9 +1061,9 @@ var require_util = __commonJS({
     exports.checkStrictMode = exports.getErrorPath = exports.Type = exports.useFunc = exports.setEvaluated = exports.evaluatedPropsToName = exports.mergeEvaluated = exports.eachItem = exports.unescapeJsonPointer = exports.escapeJsonPointer = exports.escapeFragment = exports.unescapeFragment = exports.schemaRefOrVal = exports.schemaHasRulesButRef = exports.schemaHasRules = exports.checkUnknownRules = exports.alwaysValidSchema = exports.toHash = void 0;
     var codegen_1 = require_codegen();
     var code_1 = require_code();
-    function toHash(arr) {
+    function toHash(arr2) {
       const hash2 = {};
-      for (const item of arr)
+      for (const item of arr2)
         hash2[item] = true;
       return hash2;
     }
@@ -7440,7 +7440,7 @@ function scopeFor(inst, scope) {
   };
 }
 var same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
-function bake(values, fps) {
+function bakeKeys(values, fps) {
   const keep = values.map((v, i) => {
     if (i === 0 || i === values.length - 1) return true;
     const a = values[i - 1], b = values[i + 1];
@@ -7483,7 +7483,7 @@ function flattenInstances(doc, anims, pose, only) {
         if (values.some((v) => v === void 0)) continue;
         if (values.every((v) => same(v, values[0]))) {
           if (!same(values[0], getProp(out.nodes[nodeId], prop2))) setProp(out.nodes[nodeId], prop2, clone(values[0]));
-        } else added.push({ nodeId, prop: prop2, keys: bake(values, doc.fps) });
+        } else added.push({ nodeId, prop: prop2, keys: bakeKeys(values, doc.fps) });
       }
     }
     anim.tracks.push(...added);
@@ -7540,8 +7540,8 @@ function localTime(anim, t) {
 }
 function sampleTrack(keys, t) {
   if (keys.length === 0) return void 0;
-  const first = keys[0];
-  if (t <= first.time) return first.value;
+  const first2 = keys[0];
+  if (t <= first2.time) return first2.value;
   for (let i = 0; i < keys.length - 1; i++) {
     const a = keys[i];
     const b = keys[i + 1];
@@ -8425,6 +8425,11 @@ function geometryItem(ctx, node2) {
       return null;
   }
 }
+function opacityProp(ctx, node2) {
+  const vis = trackFor(ctx, node2.id, "visible");
+  const shown = vis && { ...vis, keys: vis.keys.map((k) => ({ ...k, value: k.value ? 1 : 0, ease: "hold" })) };
+  return prop(ctx, [{ track: trackFor(ctx, node2.id, "opacity"), value: node2.opacity }, { track: shown, value: 1 }], (v) => v[0] * v[1] * 100);
+}
 function transformItem(ctx, node2) {
   const t = node2.transform;
   const tr = (p, value) => ({ track: trackFor(ctx, node2.id, p), value });
@@ -8435,7 +8440,7 @@ function transformItem(ctx, node2) {
     a: prop(ctx, [tr("transform.originX", t.originX), tr("transform.originY", t.originY)], (v) => v),
     s: prop(ctx, [tr("transform.scaleX", t.scaleX), tr("transform.scaleY", t.scaleY)], (v) => [v[0] * 100, v[1] * 100]),
     r: prop(ctx, [tr("transform.rotation", t.rotation)], (v) => v[0]),
-    o: prop(ctx, [tr("opacity", node2.opacity)], (v) => v[0] * 100),
+    o: opacityProp(ctx, node2),
     sk: { a: 0, k: 0 },
     sa: { a: 0, k: 0 }
   };
@@ -8548,7 +8553,7 @@ function exportLottie(doc, animId, warnings = []) {
         ty: 2,
         refId,
         ks: {
-          o: prop(ctx, [tr("opacity", node2.opacity)], (v) => v[0] * 100),
+          o: opacityProp(ctx, node2),
           r: prop(ctx, [tr("transform.rotation", t.rotation)], (v) => v[0]),
           p: prop(ctx, [tr("transform.x", t.x), tr("transform.y", t.y)], (v) => [v[0], v[1], 0]),
           a: prop(ctx, [tr("transform.originX", t.originX), tr("transform.originY", t.originY)], (v) => [v[0] + node2.width / 2, v[1] + node2.height / 2, 0]),
@@ -8589,6 +8594,666 @@ function exportLottie(doc, animId, warnings = []) {
     bm: 0
   });
   return { v: "5.7.4", fr: doc.fps, ip: 0, op: frames, w: doc.width, h: doc.height, nm: anim ? `${doc.name} - ${anim.name}` : doc.name, ddd: 0, assets, layers, meta: { g: "Kinetra" } };
+}
+
+// ../core/src/lottie-import.ts
+var MAX_NODES = 2e4;
+function isLottie(v) {
+  const o = v;
+  return !!o && typeof o === "object" && Array.isArray(o.layers) && typeof o.fr === "number" && typeof o.op === "number" && typeof o.w === "number" && typeof o.h === "number";
+}
+var DEG = Math.PI / 180;
+var num = (v, or = 0) => typeof v === "number" && Number.isFinite(v) ? v : or;
+var arr = (v) => Array.isArray(v) ? v : v === void 0 || v === null ? [] : [v];
+var r4 = (v) => Math.round(v * 1e4) / 1e4;
+function parseLottie(input2) {
+  if (!isLottie(input2)) throw new Error("lottie: expected Lottie JSON with layers, w, h, fr, ip and op. For a .lottie archive, unzip it and use the .json inside");
+  const fps = num(input2.fr, 60) || 60;
+  const ip = num(input2.ip);
+  const duration3 = Math.max(1 / fps, (num(input2.op) - ip) / fps);
+  const p = new Parser(input2, fps, duration3);
+  const root = { time: (f) => (f - ip) / fps, w: num(input2.w, 512), h: num(input2.h, 512), stack: [] };
+  const list = arr(input2.layers);
+  const background = p.background(list[list.length - 1], root);
+  const layers = p.layers(background ? list.slice(0, -1) : list, root);
+  return { width: root.w, height: root.h, fps, duration: duration3, name: typeof input2.nm === "string" && input2.nm ? input2.nm : "Lottie", background, layers, warnings: [...p.warnings] };
+}
+var Parser = class {
+  constructor(src, fps, duration3) {
+    this.fps = fps;
+    this.duration = duration3;
+    this.assets = new Map(arr(src.assets).map((a) => [String(a?.id), a]));
+    this.fonts = new Map(arr(src.fonts?.list).map((f) => [String(f?.fName), f]));
+  }
+  fps;
+  duration;
+  warnings = /* @__PURE__ */ new Set();
+  assets;
+  fonts;
+  count = 0;
+  warn(name, text2) {
+    this.warnings.add(`"${name}": ${text2}`);
+  }
+  draft(type, name, props = {}, children = []) {
+    if (++this.count > MAX_NODES) throw new Error(`lottie: more than ${MAX_NODES} layers after expanding precomps`);
+    return { type, name, props: { ...props, transform: props.transform ?? {} }, tracks: /* @__PURE__ */ new Map(), children, clip: false };
+  }
+  // ---------- animated values ----------
+  /** Keyframes of a Lottie property, one entry per output value, in seconds. Static properties give no keys. */
+  read(prop2, c, name) {
+    if (prop2 === void 0 || prop2 === null) return { value: void 0, keys: [] };
+    if (typeof prop2 !== "object" || Array.isArray(prop2)) return { value: prop2, keys: [] };
+    if (typeof prop2.x === "string") this.warn(name, "expressions are not run, the keyframes below them are used");
+    const k = prop2.k;
+    if (!Array.isArray(k) || typeof k[0] !== "object" || k[0] === null || !("t" in k[0])) return { value: k, keys: [] };
+    const keys = [];
+    k.forEach((key, i) => {
+      const s = key.s ?? k[i - 1]?.e ?? k[i - 1]?.s;
+      if (s === void 0) return;
+      const pick2 = (h, axis, d, or) => {
+        const v = arr(h?.[axis]);
+        return num(v[Math.min(d, v.length - 1)], or);
+      };
+      keys.push({
+        time: c.time(num(key.t)),
+        s,
+        to: key.to,
+        ti: key.ti,
+        ease: (d) => {
+          if (key.h === 1) return "hold";
+          if (!key.o || !key.i) return "linear";
+          return namedEase([clamp01(pick2(key.o, "x", d, 0)), pick2(key.o, "y", d, 0), clamp01(pick2(key.i, "x", d, 1)), pick2(key.i, "y", d, 1)]);
+        }
+      });
+    });
+    if (!keys.length) return { value: void 0, keys };
+    const clean = keys.filter((key, i) => i === keys.length - 1 || keys[i + 1].time - key.time > 1e-6);
+    if (clean.length === 1) return { value: clean[0].s, keys: [] };
+    return { value: clean[0].s, keys: clean };
+  }
+  /** Put one number of a property on a draft: the rest value and its track. */
+  bind(d, path, prop2, c, name, dim = 0, map2 = (v) => v, or = 0) {
+    const r = this.read(prop2, c, name);
+    const at = (v) => r4(map2(num(Array.isArray(v) ? v[dim] : dim === 0 || typeof v === "number" ? v : void 0, or)));
+    const value = r.value === void 0 ? r4(map2(or)) : at(r.value);
+    set(d.props, path, value);
+    if (r.keys.length) this.track(d, path, r.keys.map((k) => ({ time: k.time, value: at(k.s), ease: k.ease(dim) })));
+  }
+  track(d, path, keys) {
+    const cut = this.cut(keys);
+    if (cut.every((k) => JSON.stringify(k.value) === JSON.stringify(cut[0].value))) return void set(d.props, path, cut[0].value);
+    d.tracks.set(path, cut);
+    set(d.props, path, cut[0].value);
+  }
+  /** Keep keys inside [0, duration]; a segment that crosses an end is baked so its shape survives. */
+  cut(keys) {
+    const D = this.duration;
+    const round = (k) => ({ ...k, time: +Math.max(0, k.time).toFixed(4) });
+    if (keys[0].time >= -1e-6 && keys[keys.length - 1].time <= D + 1e-6) return keys.map(round);
+    const out = [];
+    const bake = (a, b) => {
+      const n = Math.max(1, Math.round((b - a) * this.fps));
+      const vals = Array.from({ length: n + 1 }, (_, i) => sampleTrack(keys, a + (b - a) * i / n));
+      return bakeKeys(vals, n / (b - a || 1)).map((k) => ({ ...k, time: k.time + a }));
+    };
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i], next = keys[i + 1];
+      const inside = k.time >= -1e-6 && k.time <= D + 1e-6;
+      if (next && next.time > 1e-6 && k.time < D - 1e-6 && (k.time < -1e-6 || next.time > D + 1e-6)) {
+        const a = Math.max(0, k.time), b = Math.min(D, next.time);
+        if (k.ease === "hold" || JSON.stringify(k.value) === JSON.stringify(next.value)) out.push({ ...k, time: a });
+        else out.push(...bake(a, b).filter((x) => next.time > D + 1e-6 || x.time < b - 1e-6));
+      } else if (inside) out.push(k);
+    }
+    if (!out.length) out.push({ time: 0, value: sampleTrack(keys, 0), ease: "linear" });
+    return out.map(round);
+  }
+  /** ks / tr -> transform and opacity. */
+  transform(d, ks, c, name, opacity = true) {
+    if (!ks) return;
+    if (ks.p?.s === true || ks.p?.s === 1) {
+      this.bind(d, "transform.x", ks.p.x, c, name);
+      this.bind(d, "transform.y", ks.p.y, c, name);
+    } else this.position(d, ks.p, c, name);
+    this.bind(d, "transform.originX", ks.a, c, name, 0);
+    this.bind(d, "transform.originY", ks.a, c, name, 1);
+    this.bind(d, "transform.scaleX", ks.s, c, name, 0, (v) => v / 100, 100);
+    this.bind(d, "transform.scaleY", ks.s, c, name, 1, (v) => v / 100, 100);
+    this.bind(d, "transform.rotation", ks.r ?? ks.rz, c, name);
+    if (opacity) this.bind(d, "opacity", ks.o, c, name, 0, (v) => clamp01(v / 100), 100);
+    if (moves(ks.rx) || moves(ks.ry) || arr(ks.or?.k).some((v) => typeof v === "number" && v !== 0)) this.warn(name, "3D rotation is flattened");
+    if (moves(ks.sk)) this.warn(name, "skew is not supported");
+  }
+  /** Position, following curved motion paths (to/ti) at constant arc-length speed like Lottie players. */
+  position(d, p, c, name) {
+    const r = this.read(p, c, name);
+    const curved = r.keys.some((k, i) => i < r.keys.length - 1 && [...arr(k.to), ...arr(k.ti)].some((v) => Math.abs(num(v)) > 1e-4));
+    if (!curved) {
+      this.bind(d, "transform.x", p, c, name, 0);
+      this.bind(d, "transform.y", p, c, name, 1);
+      return;
+    }
+    const segs = r.keys.slice(0, -1).map((k, i) => {
+      const n = r.keys[i + 1];
+      const a = k.s, b = n.s, to = arr(k.to), ti = arr(k.ti);
+      const P = (axis, t) => {
+        const u = 1 - t, p0 = num(a[axis]), p3 = num(b[axis]);
+        return u * u * u * p0 + 3 * u * u * t * (p0 + num(to[axis])) + 3 * u * t * t * (p3 + num(ti[axis])) + t * t * t * p3;
+      };
+      const N = 100, len = [0];
+      for (let j = 1; j <= N; j++) len.push(len[j - 1] + Math.hypot(P(0, j / N) - P(0, (j - 1) / N), P(1, j / N) - P(1, (j - 1) / N)));
+      const ease = k.ease(0);
+      return (time3) => {
+        const e = applyEase(ease, Math.min(1, Math.max(0, (time3 - k.time) / (n.time - k.time))));
+        const want = Math.min(1, Math.max(0, e)) * len[N];
+        let j = 1;
+        while (j < N && len[j] < want) j++;
+        const t = (j - 1 + (want - len[j - 1]) / (len[j] - len[j - 1] || 1)) / N;
+        return e < 0 || e > 1 ? [num(a[0]) + (num(b[0]) - num(a[0])) * e, num(a[1]) + (num(b[1]) - num(a[1])) * e] : [P(0, t), P(1, t)];
+      };
+    });
+    const frames = Math.max(1, Math.round(this.duration * this.fps));
+    const pts = Array.from({ length: frames + 1 }, (_, f) => {
+      const t = Math.min(this.duration, f / this.fps);
+      const i = r.keys.findIndex((k, j) => t >= k.time && (j === r.keys.length - 1 || t < r.keys[j + 1].time));
+      const s = i < 0 ? r.keys[0].s : i >= segs.length ? r.keys[r.keys.length - 1].s : segs[i](t);
+      return [r4(num(s[0])), r4(num(s[1]))];
+    });
+    this.track(d, "transform.x", bakeKeys(pts.map((q) => q[0]), this.fps));
+    this.track(d, "transform.y", bakeKeys(pts.map((q) => q[1]), this.fps));
+  }
+  // ---------- layers ----------
+  /** The full-size solid our own exporter (and many others) put at the bottom. */
+  background(l, c) {
+    if (!l || l.parent !== void 0 || l.hasMask || num(l.ip) > 0 || !/^background$/i.test(String(l.nm ?? ""))) return null;
+    if (l.ty === 1 && num(l.sw) >= c.w && num(l.sh) >= c.h && !JSON.stringify(l.ks ?? {}).includes('"a":1')) return typeof l.sc === "string" ? l.sc : null;
+    const it = arr(l.shapes)[0]?.it;
+    const rect = arr(it).find((x) => x?.ty === "rc"), fill = arr(it).find((x) => x?.ty === "fl");
+    if (l.ty !== 4 || arr(l.shapes).length !== 1 || arr(it).length !== 3 || !rect || !fill || rect.s?.a || fill.c?.a || fill.o?.a) return null;
+    if (num(rect.s?.k?.[0]) < c.w || num(rect.s?.k?.[1]) < c.h) return null;
+    return lottieColor(fill.c?.k, num(fill.o?.k, 100) / 100);
+  }
+  layers(list, c) {
+    const byInd = new Map(list.filter((l) => l?.ind !== void 0).map((l) => [l.ind, l]));
+    const out = [];
+    list.forEach((l, i) => {
+      if (!l || l.hd === true || l.td === 1) return;
+      let d = this.layer(l, c);
+      if (!d) return;
+      d = this.parents(d, l, c, byInd);
+      if (l.tt) d = this.matte(d, l, l.tp !== void 0 ? byInd.get(l.tp) : list[i - 1], c, byInd);
+      out.unshift(d);
+    });
+    return out;
+  }
+  /** Lottie parents pass on their transform (not their opacity) without being the drawing parent. */
+  parents(d, l, c, byInd) {
+    const seen = /* @__PURE__ */ new Set([l.ind]);
+    for (let p = l.parent; p !== void 0 && p !== null && !seen.has(p); ) {
+      seen.add(p);
+      const pl = byInd.get(p);
+      if (!pl) break;
+      const g = this.draft("group", d.name, {}, [d]);
+      this.transform(g, pl.ks, c, String(pl.nm ?? "Parent"), false);
+      d = simplify(g);
+      p = pl.parent;
+    }
+    return d;
+  }
+  layer(l, c) {
+    const name = String(l.nm || LAYER_NAMES[num(l.ty)] || "Layer");
+    let kids = [];
+    switch (l.ty) {
+      case 0: {
+        const comp = this.assets.get(String(l.refId));
+        if (!comp?.layers) return this.warn(name, `precomp "${l.refId}" is missing`), null;
+        if (c.stack.includes(String(l.refId))) return this.warn(name, "precomp contains itself, skipped"), null;
+        if (l.tm) this.warn(name, "time remapping is not supported, the precomp plays at normal speed");
+        const st = num(l.st), sr = num(l.sr, 1) || 1;
+        const inner = { time: (f) => c.time(st + f * sr), w: num(l.w, c.w), h: num(l.h, c.h), stack: [...c.stack, String(l.refId)] };
+        kids = this.layers(arr(comp.layers), inner);
+        break;
+      }
+      case 1:
+        kids = [this.draft("rect", name, { width: num(l.sw, c.w), height: num(l.sh, c.h), fill: solidPaint(String(l.sc ?? "#000000")), stroke: null, transform: { x: num(l.sw, c.w) / 2, y: num(l.sh, c.h) / 2 } })];
+        break;
+      case 2: {
+        const a = this.assets.get(String(l.refId));
+        const src = String(a?.p ?? "");
+        if (!a || !src) return this.warn(name, "image is missing"), null;
+        const embedded = src.startsWith("data:");
+        if (!embedded && !/^https?:/.test(src)) this.warn(name, `image "${src}" is not embedded in the file, replace it by hand`);
+        kids = [this.draft("image", name, { src: embedded || /^https?:/.test(src) ? src : `${a.u ?? ""}${src}`, width: num(a.w, 100), height: num(a.h, 100), transform: { x: num(a.w, 100) / 2, y: num(a.h, 100) / 2 } })];
+        break;
+      }
+      case 3:
+        return null;
+      case 4:
+        kids = this.shapes(arr(l.shapes), c, name, []);
+        break;
+      case 5:
+        kids = [this.text(l, c, name)].filter((t) => !!t);
+        break;
+      default:
+        this.warn(name, `${LAYER_NAMES[num(l.ty)] ?? `layer type ${l.ty}`} layers are not supported`);
+        return null;
+    }
+    if (!kids.length) return null;
+    kids = this.masks(kids, l, c, name);
+    let clip = false;
+    if (l.ty === 0 && !arr(l.masksProperties).length && this.overflows(kids, num(l.w, c.w), num(l.h, c.h))) {
+      const w = num(l.w, c.w), h = num(l.h, c.h);
+      kids = [this.draft("rect", "Clip", { width: w, height: h, transform: { x: w / 2, y: h / 2 } }), ...kids];
+      clip = true;
+    }
+    const g = this.draft("group", name, {}, kids);
+    g.clip = clip;
+    this.transform(g, l.ks, c, name);
+    this.window(g, l, c);
+    this.effects(g, l, name);
+    if (num(l.bm) !== 0) this.warn(name, "blend modes are not supported");
+    if (l.ao === 1) this.warn(name, "auto-orient along the path is not supported");
+    return simplify(g);
+  }
+  /** Precomps clip to their size; only add a mask when something reaches outside at rest or moves. */
+  overflows(kids, w, h) {
+    const doc = emptyDoc();
+    for (const k of kids) commit(doc, null, k, null);
+    return doc.root.some((id) => {
+      const b = nodeBounds(doc, id);
+      return !!b && (b.x < -0.5 || b.y < -0.5 || b.x + b.width > w + 0.5 || b.y + b.height > h + 0.5);
+    });
+  }
+  /** In and out points become hold keys on `visible`. */
+  window(d, l, c) {
+    const a = c.time(num(l.ip)), b = c.time(num(l.op, Infinity));
+    const D = this.duration;
+    if (a <= 1e-6 && b >= D - 1e-6) return;
+    const keys = [];
+    if (a > 1e-6) keys.push({ time: 0, value: false, ease: "hold" });
+    if (a < D) keys.push({ time: Math.max(0, r4(a)), value: true, ease: "hold" });
+    if (b < D - 1e-6) keys.push({ time: Math.max(0, r4(b)), value: false, ease: "hold" });
+    const uniq = keys.filter((k, i) => !(keys[i + 1] && keys[i + 1].time <= k.time));
+    d.tracks.set("visible", uniq);
+  }
+  effects(d, l, name) {
+    for (const e of arr(l.ef)) {
+      if (e?.en === 0) continue;
+      const v = (i, or) => {
+        const p = arr(e.ef)[i]?.v;
+        if (p?.a === 1) this.warn(name, `animated ${e.nm ?? "effect"} is imported as a still value`);
+        return p?.a === 1 ? p.k?.[0]?.s ?? or : p?.k ?? or;
+      };
+      if (e.ty === 29) d.props.blur = r4(num(first(v(0, 0))) / 2);
+      else if (e.ty === 25) {
+        const angle = num(first(v(2, 0))) * DEG, dist = num(first(v(3, 0)));
+        d.props.shadow = { color: lottieColor(v(0, [0, 0, 0]), num(first(v(1, 255))) / 255), x: r4(Math.sin(angle) * dist), y: r4(-Math.cos(angle) * dist), blur: r4(num(first(v(4, 0)))) };
+      } else this.warn(name, `effect "${e.nm ?? e.ty}" is not supported`);
+    }
+  }
+  /** Layer masks as nested clip groups. Subtracting ones clip to "everything but" with an even-odd frame around them. */
+  masks(kids, l, c, name) {
+    const list = arr(l.masksProperties).filter((m) => m && m.mode !== "n");
+    if (!list.length) return kids;
+    if (list.some((m) => m.o?.a || num(first(m.o?.k), 100) < 100 || moves(m.x))) this.warn(name, "mask opacity and expansion are ignored");
+    if (list.some((m) => !["a", "s", "i"].includes(m.mode))) this.warn(name, "lighten, darken and difference masks are treated as additive");
+    const cut = list.filter((m) => m.mode === "s" !== !!m.inv);
+    const both = list.filter((m) => m.mode === "i" && !m.inv);
+    const add = list.filter((m) => !cut.includes(m) && !both.includes(m));
+    const shape = (m) => this.path(m.pt, c, "Mask");
+    const solid2 = l.ty === 1 && kids.length === 1 ? kids[0] : null;
+    if (solid2 && add.length) {
+      kids = add.map((m) => Object.assign(shape(m), { name: String(m.nm ?? name) }));
+      for (const k of kids) Object.assign(k.props, { fill: { ...solid2.props.fill }, stroke: null, closed: true });
+    } else if (add.length) {
+      const parts = add.map(shape);
+      parts.sort((a, b) => b.tracks.size - a.tracks.size);
+      if (parts.slice(1).some((p) => p.tracks.size)) this.warn(name, "only one mask of several keeps its animation");
+      parts[0].props.subpaths = parts.slice(1).flatMap(outlines);
+      kids = [this.clip(name, parts[0], kids)];
+    }
+    for (const m of both) kids = [this.clip(name, shape(m), kids)];
+    for (const m of cut) kids = [this.clip(name, this.inverse(shape(m)), kids)];
+    return kids;
+  }
+  clip(name, mask, kids) {
+    Object.assign(mask.props, { fill: solidPaint("#000000"), stroke: null });
+    const g = this.draft("group", name, {}, [mask, ...kids]);
+    g.clip = true;
+    return g;
+  }
+  inverse(d) {
+    const B = 1e5, corner = (x, y) => ({ x, y, inX: 0, inY: 0, outX: 0, outY: 0 });
+    d.props.subpaths = [...d.props.subpaths ?? [], { closed: true, points: [corner(-B, -B), corner(B, -B), corner(B, B), corner(-B, B)] }];
+    d.props.fillRule = "evenodd";
+    return d;
+  }
+  /** Track mattes clip to the outline of the matte layer. A single shape keeps its motion, anything else its first frame. */
+  matte(d, l, src, c, byInd) {
+    const name = String(l.nm ?? "Layer");
+    if (!src) return d;
+    const m = src.hd === true ? null : this.layer({ ...src, td: 0, ip: void 0, op: void 0 }, c);
+    if (!m) return this.warn(name, "its matte is empty or unsupported and was ignored"), d;
+    if (l.tt > 2) this.warn(name, "luma mattes are treated as alpha mattes");
+    const invert2 = l.tt === 2 || l.tt === 4;
+    const whole = this.parents(m, src, c, byInd);
+    const single = SHAPES.has(whole.type) && !whole.tracks.has("trimEnd") && !whole.tracks.has("trimStart");
+    if (single && !(invert2 && whole.type !== "path")) return this.clip(d.name, invert2 ? this.inverse(whole) : whole, [d]);
+    const contours = outlines(whole);
+    if (!contours.length) return this.warn(name, "its matte has no shapes and was ignored"), d;
+    if (hasTracks(whole)) this.warn(name, "its matte is animated, the import keeps the first frame of the matte");
+    const path = this.draft("path", "Matte", { points: contours[0].points, closed: true, subpaths: contours.slice(1), fillRule: "nonzero" });
+    return this.clip(d.name, invert2 ? this.inverse(path) : path, [d]);
+  }
+  text(l, c, name) {
+    const keys = arr(l.t?.d?.k);
+    const s = keys[0]?.s;
+    if (!s || typeof s.t !== "string") return this.warn(name, "text has no content"), null;
+    if (keys.length > 1) this.warn(name, "text that changes over time keeps its first value");
+    if (arr(l.t?.a).length) this.warn(name, "text animators are not supported");
+    const f = this.fonts.get(String(s.f));
+    const size = num(s.s, 24);
+    const style = String(f?.fStyle ?? s.f ?? "").toLowerCase();
+    const weight = /black|heavy/.test(style) ? 900 : /semi|demi/.test(style) ? 600 : /bold/.test(style) ? 700 : /medium/.test(style) ? 500 : /light|thin/.test(style) ? 300 : 400;
+    const align = s.j === 1 ? "right" : s.j === 2 ? "center" : "left";
+    const text2 = s.t.replace(/\r\n?|\u0003/g, "\n");
+    const lines = text2.split("\n").length;
+    const lh = num(s.lh, size * 1.2) || size * 1.2;
+    const d = this.draft("text", name, {
+      text: text2,
+      fontFamily: String(f?.fFamily ?? s.f ?? "sans-serif"),
+      fontSize: size,
+      fontWeight: weight,
+      lineHeight: r4(lh / size),
+      letterSpacing: r4(num(s.tr) / 1e3 * size),
+      align,
+      fill: s.fc ? solidPaint(lottieColor(s.fc, 1)) : { type: "none" },
+      stroke: s.sc && num(s.sw) > 0 ? { paint: solidPaint(lottieColor(s.sc, 1)), width: num(s.sw), join: "round", cap: "round" } : null
+    });
+    const w = textLayout({ ...d.props, type: "text" }).width;
+    d.props.transform = { x: align === "left" ? w / 2 : align === "right" ? -w / 2 : 0, y: r4((lines - 1) * lh / 2 - size * 0.35 - num(s.ls)) };
+    return d;
+  }
+  // ---------- shapes ----------
+  /**
+   * One item list. A paint or trim applies to every path above it in the list, including paths in nested groups;
+   * `outer` carries those down.
+   */
+  shapes(list, c, name, outer) {
+    const items = list.filter((x) => x && x.hd !== true);
+    const styles = items.map((x, i) => ({ x, i })).filter(({ x }) => PAINTS.has(x.ty) || x.ty === "tm");
+    const geo = items.map((x, i) => ({ x, i })).filter(({ x }) => GEOMETRY.has(x.ty));
+    for (const x of items) {
+      if (x.ty === "rp") this.warn(name, "repeaters are not supported, one copy is imported");
+      else if (x.ty === "rd") this.warn(name, "rounded corners effect is not supported");
+      else if (x.ty === "mm" && num(x.mm, 1) > 1) this.warn(name, "merge paths other than Merge are not supported");
+      else if (["pb", "tw", "op", "zz"].includes(x.ty)) this.warn(name, `path effect "${x.nm ?? x.ty}" is not supported`);
+    }
+    const out = [];
+    if (geo.length) {
+      const paints = [...styles.filter((s) => PAINTS.has(s.x.ty)), ...outer.filter((x) => PAINTS.has(x.ty)).map((x, k) => ({ x, i: items.length + k }))];
+      const trims = [...styles.filter((s) => s.x.ty === "tm").map((s) => ({ x: s.x, i: s.i })), ...outer.filter((x) => x.ty === "tm").map((x) => ({ x, i: Infinity }))];
+      const stack = [...paints].reverse();
+      for (let k = 0; k < stack.length; k++) {
+        const p = stack[k], above = stack[k + 1];
+        const reach = (i) => geo.filter((g) => g.i < i);
+        const isFill = (x) => x.ty === "fl" || x.ty === "gf";
+        const pair = isFill(p.x) && above && !isFill(above.x) && reach(above.i).length === reach(p.i).length ? above : null;
+        if (pair) k++;
+        const paths = reach(p.i);
+        if (!paths.length) continue;
+        const trim = trims.filter((t) => t.i > paths[0].i);
+        if (trim.length > 1) this.warn(name, "only one trim path per shape is supported");
+        const made = this.geometry(paths.map((g) => g.x), c, name);
+        for (const d of made) {
+          this.paint(d, isFill(p.x) ? p.x : null, pair ? pair.x : isFill(p.x) ? null : p.x, c, name);
+          const tm = trim[0]?.x;
+          if (tm) {
+            if (tm.m === 2 && paths.length > 1) this.warn(name, "trimming paths one after another is not supported, they are trimmed together");
+            this.bind(d, "trimStart", tm.s, c, name, 0, (v) => clamp01(v / 100), 0);
+            this.bind(d, "trimEnd", tm.e, c, name, 0, (v) => clamp01(v / 100), 100);
+            this.bind(d, "trimOffset", tm.o, c, name, 0, (v) => v / 360);
+          }
+          out.push({ at: paths[0].i, d });
+        }
+      }
+    }
+    items.forEach((x, i) => {
+      if (x.ty !== "gr") return;
+      const down = [...styles.filter((s) => s.i > i).map((s) => s.x), ...outer];
+      const kids = this.shapes(arr(x.it), c, String(x.nm ?? name), down);
+      if (!kids.length) return;
+      const g = this.draft("group", String(x.nm ?? "Group"), {}, kids);
+      const tr = arr(x.it).find((y) => y?.ty === "tr");
+      this.transform(g, tr, c, g.name);
+      if (num(x.bm) !== 0) this.warn(g.name, "blend modes are not supported");
+      out.push({ at: i, d: simplify(g) });
+    });
+    return out.map((o, k) => ({ ...o, k })).sort((a, b) => b.at - a.at || a.k - b.k).map((o) => o.d);
+  }
+  contour(v) {
+    const s = Array.isArray(v) ? v[0] : v;
+    const pts = arr(s?.v).map((p, i) => ({ x: r4(num(p?.[0])), y: r4(num(p?.[1])), inX: r4(num(s.i?.[i]?.[0])), inY: r4(num(s.i?.[i]?.[1])), outX: r4(num(s.o?.[i]?.[0])), outY: r4(num(s.o?.[i]?.[1])) }));
+    return { points: pts, closed: s?.c === true || s?.c === 1 };
+  }
+  path(ks, c, name) {
+    const r = this.read(ks, c, name);
+    const base = this.contour(r.value);
+    const d = this.draft("path", name, { points: base.points, closed: base.closed, subpaths: [], fillRule: "nonzero" });
+    if (r.keys.length) {
+      const keys = r.keys.map((k) => ({ time: k.time, value: this.contour(k.s).points, ease: k.ease(0) }));
+      if (keys.some((k) => k.value.length !== keys[0].value.length)) this.warn(name, "a path changes its number of points, so it jumps instead of morphing");
+      this.track(d, "points", keys);
+    }
+    return d;
+  }
+  /** One primitive as its own layer, geometry centred on transform.x/y. */
+  primitive(x, c, name) {
+    const nm = String(x.nm ?? name);
+    let d;
+    if (x.ty === "sh") return this.path(x.ks, c, nm);
+    if (x.ty === "rc" || x.ty === "el") {
+      d = this.draft(x.ty === "rc" ? "rect" : "ellipse", nm);
+      this.bind(d, "width", x.s, c, nm, 0, Math.abs);
+      this.bind(d, "height", x.s, c, nm, 1, Math.abs);
+      if (x.ty === "rc") this.bind(d, "cornerRadius", x.r, c, nm, 0, (v) => Math.max(0, v));
+    } else {
+      const star = num(x.sy, 1) === 1;
+      d = this.draft(star ? "star" : "polygon", nm);
+      const pt3 = this.read(x.pt, c, nm);
+      if (pt3.keys.length) this.warn(nm, "an animated number of points keeps its first value");
+      d.props[star ? "points" : "sides"] = Math.max(star ? 2 : 3, Math.round(num(first(pt3.value), 5)));
+      this.bind(d, "radius", x.or, c, nm, 0, (v) => Math.max(0, v));
+      if (star) this.bind(d, "innerRadius", x.ir, c, nm, 0, (v) => Math.max(0, v));
+      this.bind(d, "transform.rotation", x.r, c, nm);
+      if (moves(x.os) || moves(x.is)) this.warn(nm, "roundness of stars and polygons is not supported");
+    }
+    this.position(d, x.p, c, nm);
+    return d;
+  }
+  /** Several paths under one paint are one compound shape (that is how holes work). */
+  geometry(list, c, name) {
+    const parts = list.map((x) => this.primitive(x, c, name)).filter((d2) => !!d2 && !(d2.type === "path" && d2.props.points.length < 2));
+    if (parts.length < 2) return parts;
+    const order = [...parts].sort((a, b) => Number(b.type === "path" && b.tracks.size > 0) - Number(a.type === "path" && a.tracks.size > 0));
+    if (order.slice(1).some((d2) => d2.tracks.size > 0) || order[0].tracks.size > 0 && order[0].type !== "path") {
+      this.warn(name, "several animated paths share one fill, they are imported as separate layers and holes may fill in");
+      return parts.reverse();
+    }
+    const head = order[0];
+    const all = order.flatMap(outlines);
+    if (!all.length) return [];
+    const d = this.draft("path", name, { points: all[0].points, closed: all[0].closed, subpaths: all.slice(1), fillRule: "nonzero" });
+    if (head.tracks.has("points")) d.tracks.set("points", head.tracks.get("points"));
+    return [d];
+  }
+  paint(d, fill, stroke, c, name) {
+    d.props.fill = { type: "none" };
+    d.props.stroke = null;
+    if (fill) {
+      d.props.fill = this.readPaint(d, fill, "fill", c, name);
+      if (d.type === "path" && fill.r === 2) d.props.fillRule = "evenodd";
+      if (d.type === "path" && !d.props.closed && !stroke) d.props.closed = true;
+    }
+    if (stroke) {
+      const s = { paint: { type: "none" }, width: 0, cap: ["butt", "round", "square"][num(stroke.lc, 1) - 1] ?? "butt", join: ["miter", "round", "bevel"][num(stroke.lj, 1) - 1] ?? "miter" };
+      d.props.stroke = s;
+      s.paint = this.readPaint(d, stroke, "stroke.paint", c, name);
+      this.bind(d, "stroke.width", stroke.w, c, name, 0, (v) => Math.max(0, v));
+      if (arr(stroke.d).length) this.warn(name, "dashed strokes are drawn solid");
+    }
+  }
+  readPaint(d, x, path, c, name) {
+    const o = this.read(x.o, c, name);
+    const alpha = clamp01(num(first(o.value), 100) / 100);
+    if (x.ty === "fl" || x.ty === "st") {
+      const col = this.read(x.c, c, name);
+      const paint2 = solidPaint(lottieColor(col.value, alpha));
+      set(d.props, path, paint2);
+      if (col.keys.length && !o.keys.length) this.track(d, `${path}.color`, col.keys.map((k) => ({ time: k.time, value: lottieColor(k.s, alpha), ease: k.ease(0) })));
+      else if (o.keys.length && !col.keys.length) this.track(d, `${path}.color`, o.keys.map((k) => ({ time: k.time, value: lottieColor(col.value, num(first(k.s), 100) / 100), ease: k.ease(0) })));
+      else if (o.keys.length) {
+        const ck = col.keys.map((k) => ({ time: k.time, value: lottieColor(k.s, 1), ease: k.ease(0) }));
+        const ok = o.keys.map((k) => ({ time: k.time, value: num(first(k.s), 100) / 100, ease: k.ease(0) }));
+        const n = Math.max(1, Math.round(this.duration * this.fps));
+        const hex4 = (v) => Math.round(clamp01(v) * 255).toString(16).padStart(2, "0");
+        this.track(d, `${path}.color`, bakeKeys(Array.from({ length: n + 1 }, (_, f) => String(sampleTrack(ck, f / this.fps)) + hex4(sampleTrack(ok, f / this.fps))), this.fps));
+      }
+      return get(d.props, path);
+    }
+    const count = Math.max(1, num(x.g?.p, 2));
+    const g = this.read(x.g?.k, c, name);
+    const stops = (k) => gradientStops(arr(k), count, alpha);
+    if (o.keys.length) this.warn(name, "animated opacity of a gradient keeps its first value");
+    const s = this.read(x.s, c, name), e = this.read(x.e, c, name);
+    const P = (v) => ({ x: r4(num(v?.[0])), y: r4(num(v?.[1])) });
+    const from = P(s.value), to = P(e.value);
+    const paint = num(x.t, 1) === 2 ? { type: "radial", center: from, radius: r4(Math.hypot(to.x - from.x, to.y - from.y)) || 1, stops: stops(g.value) } : { type: "linear", from, to, stops: stops(g.value) };
+    if (num(x.t) === 2 && moves(x.h)) this.warn(name, "off-centre gradient highlights are centred");
+    set(d.props, path, paint);
+    if (g.keys.length) {
+      const list = g.keys.map((k) => stops(k.s));
+      if (list.every((l) => l.length === list[0].length)) list[0].forEach((_, i) => {
+        this.track(d, `${path}.stops.${i}.color`, g.keys.map((k, j) => ({ time: k.time, value: list[j][i].color, ease: k.ease(0) })));
+        this.track(d, `${path}.stops.${i}.offset`, g.keys.map((k, j) => ({ time: k.time, value: list[j][i].offset, ease: k.ease(0) })));
+      });
+    }
+    if (paint.type === "linear") {
+      for (const [q, k] of [["from", x.s], ["to", x.e]]) {
+        this.bind(d, `${path}.${q}.x`, k, c, name, 0);
+        this.bind(d, `${path}.${q}.y`, k, c, name, 1);
+      }
+    } else {
+      this.bind(d, `${path}.center.x`, x.s, c, name, 0);
+      this.bind(d, `${path}.center.y`, x.s, c, name, 1);
+      if (e.keys.length) this.warn(name, "an animated gradient radius keeps its first value");
+    }
+    return get(d.props, path);
+  }
+};
+var LAYER_NAMES = { 0: "Precomp", 1: "Solid", 2: "Image", 3: "Null", 4: "Shape", 5: "Text", 6: "Audio", 9: "Video", 13: "Camera", 15: "Data" };
+var PAINTS = /* @__PURE__ */ new Set(["fl", "st", "gf", "gs"]);
+var SHAPES = /* @__PURE__ */ new Set(["rect", "ellipse", "polygon", "star", "path"]);
+var GEOMETRY = /* @__PURE__ */ new Set(["sh", "rc", "el", "sr"]);
+var clamp01 = (v) => Math.min(1, Math.max(0, v));
+var first = (v) => Array.isArray(v) ? v[0] : v;
+var solidPaint = (color) => ({ type: "solid", color });
+var moves = (p) => !!p && (p.a === 1 || arr(p.k).some((v) => typeof v === "number" && Math.abs(v) > 1e-6));
+function namedEase(c) {
+  if (Math.abs(c[0] - c[1]) < 1e-3 && Math.abs(c[2] - c[3]) < 1e-3) return "linear";
+  for (const [name, p] of Object.entries(EASE_PRESETS)) if (p.every((v, i) => Math.abs(v - c[i]) < 1e-3)) return name;
+  return { cubic: c.map(r4) };
+}
+function lottieColor(v, alpha) {
+  if (typeof v === "string") return v;
+  const c = arr(v).slice(0, 3).map((x) => num(x));
+  const k = c.some((x) => x > 1) ? 1 : 255;
+  return formatColor({ r: (c[0] ?? 0) * k, g: (c[1] ?? 0) * k, b: (c[2] ?? 0) * k, a: clamp01(alpha) });
+}
+function gradientStops(k, count, alpha) {
+  const colors = Array.from({ length: count }, (_, i) => k.slice(i * 4, i * 4 + 4).map((x) => num(x))).filter((s) => s.length === 4);
+  const alphas = [];
+  for (let i = count * 4; i + 1 < k.length; i += 2) alphas.push([num(k[i]), num(k[i + 1])]);
+  const at = (list, t, d) => {
+    let i = list.findIndex((s) => s[0] >= t);
+    if (i < 0) return list[list.length - 1][d];
+    if (i === 0) return list[0][d];
+    const a = list[i - 1], b = list[i];
+    return a[d] + (b[d] - a[d]) * (t - a[0]) / (b[0] - a[0] || 1);
+  };
+  if (!colors.length) return [{ offset: 0, color: "#000000" }];
+  const offsets = alphas.length ? [.../* @__PURE__ */ new Set([...colors.map((s) => s[0]), ...alphas.map((s) => s[0])])].sort((a, b) => a - b) : null;
+  if (!offsets) return colors.map((s) => ({ offset: r4(s[0]), color: lottieColor(s.slice(1), alpha) }));
+  return offsets.map((t) => ({ offset: r4(t), color: lottieColor([at(colors, t, 1), at(colors, t, 2), at(colors, t, 3)], alpha * at(alphas, t, 1)) }));
+}
+function get(o, path) {
+  return path.split(".").reduce((cur, k) => cur?.[k], o);
+}
+function set(o, path, value) {
+  const keys = path.split(".");
+  let cur = o;
+  for (const k of keys.slice(0, -1)) cur = cur[k] ??= {};
+  cur[keys[keys.length - 1]] = value;
+}
+var REST = { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, originX: 0, originY: 0 };
+var still = (d) => Object.entries(REST).every(([k, v]) => Math.abs((d.props.transform[k] ?? v) - v) < 1e-6) && (d.props.opacity ?? 1) === 1 && ![...d.tracks.keys()].some((k) => k.startsWith("transform.") || k === "opacity" || k === "visible");
+var hasTracks = (d) => d.tracks.size > 0 || d.children.some(hasTracks);
+function simplify(g) {
+  if (g.children.length !== 1 || g.clip || g.props.blur || g.props.shadow) return g;
+  const c = g.children[0];
+  if (still(g)) {
+    if (c.type === "group" || g.name) c.name = g.name || c.name;
+    return c;
+  }
+  if (!still(c)) return g;
+  c.name = g.name;
+  c.props.transform = g.props.transform;
+  if (g.props.opacity !== void 0) c.props.opacity = g.props.opacity;
+  for (const [k, v] of g.tracks) c.tracks.set(k, v);
+  return c;
+}
+function outlines(d) {
+  const out = [];
+  const visit2 = (n, m) => {
+    const w = multiply(m, localMatrix({ ...REST, ...n.props.transform }));
+    if (n.type === "group") return n.children.forEach((k) => visit2(k, w));
+    if (n.type === "text" || n.type === "image") return;
+    const main3 = shapeContour({ ...n.props, type: n.type });
+    for (const c of [main3, ...n.props.subpaths ?? []])
+      out.push({
+        closed: c.closed,
+        points: c.points.map((p) => {
+          const q = apply(w, p.x, p.y);
+          return { x: r4(q.x), y: r4(q.y), inX: r4(w[0] * p.inX + w[2] * p.inY), inY: r4(w[1] * p.inX + w[3] * p.inY), outX: r4(w[0] * p.outX + w[2] * p.outY), outY: r4(w[1] * p.outX + w[3] * p.outY) };
+        })
+      });
+  };
+  visit2(d, [1, 0, 0, 1, 0, 0]);
+  return out;
+}
+var emptyDoc = () => ({ seq: 0, nodes: {}, root: [], animations: [], stateMachines: [] });
+function commit(doc, anim, d, parent) {
+  const n = makeNode(doc, d.type, { ...d.props, name: d.name, ...d.type === "group" ? { clip: d.clip } : {} });
+  insertNode(doc, n, parent);
+  for (const [prop2, keys] of d.tracks) anim?.tracks.push({ nodeId: n.id, prop: prop2, keys });
+  for (const c of d.children) commit(doc, anim, c, n.id);
+  return n.id;
+}
+function insertLottie(doc, l, opts = {}) {
+  const empty = !doc.root.length;
+  if (empty) Object.assign(doc, { width: Math.max(1, Math.round(l.width)), height: Math.max(1, Math.round(l.height)), fps: Math.min(240, Math.max(1, Math.round(l.fps))), ...l.background ? { background: l.background } : {} });
+  let anim = doc.animations.find((a) => a.id === doc.activeAnimation);
+  if (!anim) {
+    anim = { id: nextId(doc, "a"), name: opts.name ?? l.name, duration: r4(l.duration), loop: "loop", tracks: [] };
+    doc.animations.push(anim);
+    doc.activeAnimation = anim.id;
+  } else anim.duration = Math.max(anim.duration, r4(l.duration));
+  if (empty && opts.width === void 0 && opts.x === void 0 && opts.y === void 0 && !opts.parent) return { ids: l.layers.map((d) => commit(doc, anim, d, null)), animation: anim.id };
+  const s = (opts.width ?? Math.min(l.width, doc.width)) / l.width;
+  const g = makeNode(doc, "group", { name: opts.name ?? l.name, transform: { x: opts.x ?? doc.width / 2, y: opts.y ?? doc.height / 2, scaleX: s, scaleY: s, originX: l.width / 2, originY: l.height / 2 } });
+  insertNode(doc, g, opts.parent ?? null);
+  for (const d of l.layers) commit(doc, anim, d, g.id);
+  return { ids: [g.id], animation: anim.id };
 }
 
 // ../../node_modules/zod/v4/classic/external.js
@@ -8812,7 +9477,7 @@ __export(external_exports, {
   safeEncodeAsync: () => safeEncodeAsync2,
   safeParse: () => safeParse2,
   safeParseAsync: () => safeParseAsync2,
-  set: () => set,
+  set: () => set2,
   setErrorMap: () => setErrorMap,
   size: () => _size,
   slugify: () => _slugify,
@@ -12126,14 +12791,14 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
   const desc = Object.getOwnPropertyDescriptor(def, "shape");
   const sh = desc?.get ? desc.get.raw : def.shape ?? {};
   if (sh) {
-    const get = () => {
+    const get2 = () => {
       const newSh = { ...sh };
       Object.defineProperty(def, "shape", { value: newSh });
-      get.raw = newSh;
+      get2.raw = newSh;
       return newSh;
     };
-    get.raw = sh;
-    Object.defineProperty(def, "shape", { get });
+    get2.raw = sh;
+    Object.defineProperty(def, "shape", { get: get2 });
   }
   const _normalized = cached(() => normalizeDef(def));
   defineLazyInternal(inst, "propValues", (zod) => {
@@ -12363,10 +13028,10 @@ var $ZodUnion = /* @__PURE__ */ $constructor("$ZodUnion", (inst, def) => {
     }
     return void 0;
   });
-  const first = def.options.length === 1 ? def.options[0]._zod.run : null;
+  const first2 = def.options.length === 1 ? def.options[0]._zod.run : null;
   inst._zod.parse = (payload, ctx) => {
-    if (first) {
-      return first(payload, ctx);
+    if (first2) {
+      return first2(payload, ctx);
     }
     let async = false;
     const results = [];
@@ -12423,10 +13088,10 @@ function handleExclusiveUnionResults(results, final, inst, ctx) {
 var $ZodXor = /* @__PURE__ */ $constructor("$ZodXor", (inst, def) => {
   $ZodUnion.init(inst, def);
   def.inclusive = false;
-  const first = def.options.length === 1 ? def.options[0]._zod.run : null;
+  const first2 = def.options.length === 1 ? def.options[0]._zod.run : null;
   inst._zod.parse = (payload, ctx) => {
-    if (first) {
-      return first(payload, ctx);
+    if (first2) {
+      return first2(payload, ctx);
     }
     let async = false;
     const results = [];
@@ -24901,9 +25566,9 @@ var numberProcessor = (schema, ctx, _json, params) => {
       else
         handleUnrepresentable(schema, ctx, json2, params, `A multipleOf divisor of ${divisor} cannot be represented in JSON Schema`);
     }
-    const [first, ...rest] = divisors;
-    if (first !== void 0)
-      json2.multipleOf = first;
+    const [first2, ...rest] = divisors;
+    if (first2 !== void 0)
+      json2.multipleOf = first2;
     if (rest.length)
       json2.allOf = [...json2.allOf ?? [], ...rest.map((m) => ({ multipleOf: m }))];
   }
@@ -25715,7 +26380,7 @@ __export(schemas_exports2, {
   readonly: () => readonly,
   record: () => record,
   refine: () => refine,
-  set: () => set,
+  set: () => set2,
   strictObject: () => strictObject,
   string: () => string2,
   stringFormat: () => stringFormat,
@@ -26879,7 +27544,7 @@ var ZodSet = /* @__PURE__ */ $constructor("ZodSet", (inst, def) => {
   inst.max = (...args) => inst.check(_maxSize(...args));
   inst.size = (...args) => inst.check(_size(...args));
 });
-function set(valueType, params) {
+function set2(valueType, params) {
   return new ZodSet({
     type: "set",
     valueType,
@@ -27607,14 +28272,14 @@ function checkArrayGuards(arraySchema, guards) {
         const key = canonicalKey(items[i], /* @__PURE__ */ new Set());
         if (key === null)
           continue;
-        const first = firstSeen.get(key);
-        if (first === void 0) {
+        const first2 = firstSeen.get(key);
+        if (first2 === void 0) {
           firstSeen.set(key, i);
           continue;
         }
         payload.issues.push({
           code: "custom",
-          message: `Array items must be unique: element at index ${i} duplicates the one at index ${first}`,
+          message: `Array items must be unique: element at index ${i} duplicates the one at index ${first2}`,
           input: items,
           path: [i],
           continue: true
@@ -28816,10 +29481,10 @@ var coreCommands = [
     params: external_exports.object({ ids: external_exports.array(Id).min(1), name: external_exports.string().optional() }),
     mutates: true,
     run: ({ doc, editor }, p) => {
-      const first = getNode(doc, p.ids[p.ids.length - 1]);
-      const list = siblingsOf(doc, first);
+      const first2 = getNode(doc, p.ids[p.ids.length - 1]);
+      const list = siblingsOf(doc, first2);
       const g = makeNode(doc, "group", p.name ? { name: p.name } : {});
-      insertNode(doc, g, first.parent, list.indexOf(first.id) + 1);
+      insertNode(doc, g, first2.parent, list.indexOf(first2.id) + 1);
       const ordered = [];
       walkNodes(doc, (n) => p.ids.includes(n.id) && ordered.push(n.id));
       for (const id of ordered) {
@@ -29519,9 +30184,9 @@ function arcTo(b, x1, y1, rx, ry, phiDeg, fa, fs, x2, y2) {
     rx *= s;
     ry *= s;
   }
-  const num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p;
+  const num2 = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p;
   const den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
-  const coef = (fa === fs ? -1 : 1) * Math.sqrt(Math.max(0, num / den));
+  const coef = (fa === fs ? -1 : 1) * Math.sqrt(Math.max(0, num2 / den));
   const cxp = coef * rx * y1p / ry;
   const cyp = -coef * ry * x1p / rx;
   const cx = cos * cxp - sin * cyp + (x1 + x2) / 2;
@@ -29571,7 +30236,7 @@ function parsePath(d, warn) {
       else break;
     }
   };
-  const num = () => {
+  const num2 = () => {
     ws();
     NUM_Y.lastIndex = i;
     const m = NUM_Y.exec(d);
@@ -29605,8 +30270,8 @@ function parsePath(d, warn) {
       const up = cmd.toUpperCase();
       switch (up) {
         case "M": {
-          const nx = num() + ox;
-          const ny = num() + oy;
+          const nx = num2() + ox;
+          const ny = num2() + oy;
           b.moveTo(nx, ny);
           x = sx = nx;
           y = sy = ny;
@@ -29614,8 +30279,8 @@ function parsePath(d, warn) {
           break;
         }
         case "L": {
-          const nx = num() + ox;
-          const ny = num() + oy;
+          const nx = num2() + ox;
+          const ny = num2() + oy;
           b.ensure(x, y);
           b.lineTo(nx, ny);
           x = nx;
@@ -29623,26 +30288,26 @@ function parsePath(d, warn) {
           break;
         }
         case "H": {
-          const nx = num() + ox;
+          const nx = num2() + ox;
           b.ensure(x, y);
           b.lineTo(nx, y);
           x = nx;
           break;
         }
         case "V": {
-          const ny = num() + oy;
+          const ny = num2() + oy;
           b.ensure(x, y);
           b.lineTo(x, ny);
           y = ny;
           break;
         }
         case "C": {
-          const x1 = num() + ox;
-          const y1 = num() + oy;
-          const x2 = num() + ox;
-          const y2 = num() + oy;
-          const nx = num() + ox;
-          const ny = num() + oy;
+          const x1 = num2() + ox;
+          const y1 = num2() + oy;
+          const x2 = num2() + ox;
+          const y2 = num2() + oy;
+          const nx = num2() + ox;
+          const ny = num2() + oy;
           b.ensure(x, y);
           b.cubicTo(x1, y1, x2, y2, nx, ny);
           qx = x2;
@@ -29652,10 +30317,10 @@ function parsePath(d, warn) {
           break;
         }
         case "S": {
-          const x2 = num() + ox;
-          const y2 = num() + oy;
-          const nx = num() + ox;
-          const ny = num() + oy;
+          const x2 = num2() + ox;
+          const y2 = num2() + oy;
+          const nx = num2() + ox;
+          const ny = num2() + oy;
           const smooth = prev === "C" || prev === "S";
           b.ensure(x, y);
           b.cubicTo(smooth ? 2 * x - qx : x, smooth ? 2 * y - qy : y, x2, y2, nx, ny);
@@ -29670,15 +30335,15 @@ function parsePath(d, warn) {
           let x1;
           let y1;
           if (up === "Q") {
-            x1 = num() + ox;
-            y1 = num() + oy;
+            x1 = num2() + ox;
+            y1 = num2() + oy;
           } else {
             const smooth = prev === "Q" || prev === "T";
             x1 = smooth ? 2 * x - qx : x;
             y1 = smooth ? 2 * y - qy : y;
           }
-          const nx = num() + ox;
-          const ny = num() + oy;
+          const nx = num2() + ox;
+          const ny = num2() + oy;
           b.ensure(x, y);
           b.cubicTo(x + 2 / 3 * (x1 - x), y + 2 / 3 * (y1 - y), nx + 2 / 3 * (x1 - nx), ny + 2 / 3 * (y1 - ny), nx, ny);
           qx = x1;
@@ -29688,13 +30353,13 @@ function parsePath(d, warn) {
           break;
         }
         case "A": {
-          const rx = num();
-          const ry = num();
-          const rot = num();
+          const rx = num2();
+          const ry = num2();
+          const rot = num2();
           const fa = flag();
           const fs = flag();
-          const nx = num() + ox;
-          const ny = num() + oy;
+          const nx = num2() + ox;
+          const ny = num2() + oy;
           b.ensure(x, y);
           arcTo(b, x, y, rx, ry, rot, fa, fs, nx, ny);
           x = nx;
@@ -29863,25 +30528,25 @@ function declared(st, el) {
 }
 function computeStyle(st, parent, d) {
   const s = { ...parent };
-  const get = (k) => {
+  const get2 = (k) => {
     const v2 = d[k];
     return v2 === void 0 || v2 === "" || v2 === "inherit" ? void 0 : v2;
   };
   let v;
-  if ((v = get("color")) && v.toLowerCase() !== "currentcolor") s.color = v;
-  if (v = get("fill")) s.fill = v;
-  if (v = get("stroke")) s.stroke = v;
-  if (v = get("stroke-width")) {
+  if ((v = get2("color")) && v.toLowerCase() !== "currentcolor") s.color = v;
+  if (v = get2("fill")) s.fill = v;
+  if (v = get2("stroke")) s.stroke = v;
+  if (v = get2("stroke-width")) {
     const w = parseLength(v, diag(st));
     if (w !== null && w >= 0) s.strokeWidth = w;
     else st.warn(`Invalid stroke-width "${v}" ignored`);
   }
-  if (v = get("stroke-linejoin")) s.join = v === "round" ? "round" : v === "bevel" ? "bevel" : "miter";
-  if (v = get("stroke-linecap")) s.cap = v === "round" ? "round" : v === "square" ? "square" : "butt";
-  if (v = get("fill-rule")) s.fillRule = v === "evenodd" ? "evenodd" : "nonzero";
-  if (v = get("fill-opacity")) s.fillOpacity = parseOpacity(v, s.fillOpacity);
-  if (v = get("stroke-opacity")) s.strokeOpacity = parseOpacity(v, s.strokeOpacity);
-  if (v = get("visibility")) s.hidden = v === "hidden" || v === "collapse";
+  if (v = get2("stroke-linejoin")) s.join = v === "round" ? "round" : v === "bevel" ? "bevel" : "miter";
+  if (v = get2("stroke-linecap")) s.cap = v === "round" ? "round" : v === "square" ? "square" : "butt";
+  if (v = get2("fill-rule")) s.fillRule = v === "evenodd" ? "evenodd" : "nonzero";
+  if (v = get2("fill-opacity")) s.fillOpacity = parseOpacity(v, s.fillOpacity);
+  if (v = get2("stroke-opacity")) s.strokeOpacity = parseOpacity(v, s.strokeOpacity);
+  if (v = get2("visibility")) s.hidden = v === "hidden" || v === "collapse";
   return s;
 }
 function readStops(st, el, opacity) {
@@ -30403,11 +31068,11 @@ var editCommands = [
       const h = p.axis === "horizontal";
       const items = p.ids.map((id) => ({ n: getNode(doc, id), b: nodeBounds(doc, id) })).filter((x) => x.b);
       items.sort((a, b) => h ? a.b.x - b.b.x : a.b.y - b.b.y);
-      const first = items[0].b, last = items[items.length - 1].b;
-      const span = h ? last.x + last.width - first.x : last.y + last.height - first.y;
+      const first2 = items[0].b, last = items[items.length - 1].b;
+      const span = h ? last.x + last.width - first2.x : last.y + last.height - first2.y;
       const total = items.reduce((s, i) => s + (h ? i.b.width : i.b.height), 0);
       const gap = (span - total) / (items.length - 1);
-      let cur = h ? first.x : first.y;
+      let cur = h ? first2.x : first2.y;
       for (const { n, b } of items) {
         const d = cur - (h ? b.x : b.y);
         moveWorld(doc, n, h ? d : 0, h ? 0 : d);
@@ -30595,6 +31260,34 @@ var editCommands = [
       editor.state.selection = [g.id];
       return { id: g.id, nodes: Object.keys(doc.nodes).length, warnings: res.warnings };
     }
+  }),
+  defineCommand({
+    id: "import.lottie",
+    title: "Import Lottie",
+    description: "Import Lottie JSON as editable layers with keyframes. In an empty document it sets size, frame rate, background and duration; otherwise it becomes one group (centred on x,y, optional width in px) and its keyframes join the active animation. warnings list what Lottie features were approximated.",
+    params: external_exports.object({
+      lottie: external_exports.union([external_exports.string().min(2), external_exports.record(external_exports.string(), external_exports.unknown())]),
+      x: external_exports.number().finite().optional(),
+      y: external_exports.number().finite().optional(),
+      width: external_exports.number().positive().optional(),
+      parent: Id2.nullable().optional(),
+      name: external_exports.string().min(1).optional()
+    }),
+    mutates: true,
+    run: ({ doc, editor }, { lottie, ...opts }) => {
+      let json2 = lottie;
+      if (typeof lottie === "string") {
+        try {
+          json2 = JSON.parse(lottie);
+        } catch (e) {
+          throw new Error(`lottie: not valid JSON (${e.message})`);
+        }
+      }
+      const parsed = parseLottie(json2);
+      const r = insertLottie(doc, parsed, opts);
+      editor.state.selection = r.ids.length === 1 ? r.ids : [];
+      return { ...r, duration: parsed.duration, nodes: Object.keys(doc.nodes).length, warnings: parsed.warnings };
+    }
   })
 ];
 
@@ -30626,10 +31319,10 @@ var StateMachineRuntime = class {
     this.doc = doc;
     this.sm = findStateMachine(doc, ref);
     for (const i of this.sm.inputs) this.inputs.set(i.name, i.type === "trigger" ? false : i.value);
-    const first = this.sm.states.find((s) => s.id === this.sm.initial) ?? this.sm.states[0];
-    if (!first) throw new Error(`State machine "${this.sm.name}" has no states`);
-    this.current = { state: first, time: 0 };
-    this.history.push(first.name);
+    const first2 = this.sm.states.find((s) => s.id === this.sm.initial) ?? this.sm.states[0];
+    if (!first2) throw new Error(`State machine "${this.sm.name}" has no states`);
+    this.current = { state: first2, time: 0 };
+    this.history.push(first2.name);
     this.settle();
   }
   doc;
@@ -31064,9 +31757,9 @@ var componentCommands = [
     run: ({ doc, editor }, p) => {
       const only = p.ids.length === 1 ? getNode(doc, p.ids[0]) : null;
       if (only?.type === "group" && only.component) throw new Error(`ids: "${only.id}" is already a component. Use component.place to add an instance`);
-      const moves = only && doc.animations.some((a) => a.tracks.some((t) => t.nodeId === only.id));
+      const moves2 = only && doc.animations.some((a) => a.tracks.some((t) => t.nodeId === only.id));
       let g;
-      if (only?.type === "group" && !moves) g = only;
+      if (only?.type === "group" && !moves2) g = only;
       else {
         const top = p.ids.map((id) => getNode(doc, id)).filter((n) => !p.ids.some((o) => o !== n.id && isAncestor(doc, o, n.id)));
         const parent = top[0].parent;
@@ -31315,7 +32008,8 @@ Animate the layers inside the main: every instance follows.
 5. export: .anima (editable), .json (Lottie), .svg, .png, .mp4, .webm, .gif
 
 Editing: node.copy / node.paste (fragments with animation), node.align, node.distribute,
-node.convertToPath, path.setPoint / insertPoint / deletePoint, import.svg {svg} or the doc_import tool.
+node.convertToPath, path.setPoint / insertPoint / deletePoint, import.svg {svg}, import.lottie {lottie} or the doc_import tool
+(.svg, Lottie .json, images). Lottie imports keep keyframes; read the returned warnings.
 
 Tips: render_contact_sheet with mode "keys" never misses short events. Use command_batch for many steps (one undo step, atomic). doc.inspect lists ids and bounds.
 Invalid params return a readable error naming the field; fix and retry.
@@ -31323,7 +32017,7 @@ Invalid params return a readable error naming the field; fix and retry.
 
 // src/io.ts
 import { mkdirSync, readFileSync as readFileSync2, writeFileSync } from "node:fs";
-import { dirname, extname, resolve } from "node:path";
+import { basename, dirname, extname, resolve } from "node:path";
 
 // src/render.ts
 import { spawn } from "node:child_process";
@@ -31462,6 +32156,15 @@ function readDocument(path) {
   if (doc.format !== "anima") throw new Error(`${path} is not a Kinetra document`);
   return migrateDocument(doc);
 }
+function openAny(path, warnings = []) {
+  const json2 = JSON.parse(readFileSync2(path, "utf8"));
+  if (!isLottie(json2)) return readDocument(path);
+  const l = parseLottie(json2);
+  const doc = createDocument({ name: basename(path).replace(/\.json$/i, "") });
+  insertLottie(doc, l);
+  warnings.push(...l.warnings);
+  return doc;
+}
 function writeDocument(path, doc) {
   mkdirSync(dirname(resolve(path)), { recursive: true });
   writeFileSync(path, JSON.stringify(doc, null, 2) + "\n");
@@ -31501,7 +32204,7 @@ async function exportTo(doc, path, opts = {}) {
 // src/mcp.ts
 import { readFileSync as readFileSync3 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { basename, resolve as resolve2, sep } from "node:path";
+import { basename as basename2, resolve as resolve2, sep } from "node:path";
 import { loadImage as loadImage2 } from "@napi-rs/canvas";
 
 // ../../node_modules/zod/v3/helpers/util.js
@@ -31545,8 +32248,8 @@ var util;
     }
     return keys;
   };
-  util2.find = (arr, checker) => {
-    for (const item of arr) {
+  util2.find = (arr2, checker) => {
+    for (const item of arr2) {
       if (checker(item))
         return item;
     }
@@ -31566,9 +32269,9 @@ var util;
 })(util || (util = {}));
 var objectUtil;
 (function(objectUtil2) {
-  objectUtil2.mergeShapes = (first, second) => {
+  objectUtil2.mergeShapes = (first2, second) => {
     return {
-      ...first,
+      ...first2,
       ...second
       // second overwrites first
     };
@@ -34501,10 +35204,10 @@ var ZodRecord2 = class _ZodRecord extends ZodType2 {
   get element() {
     return this._def.valueType;
   }
-  static create(first, second, third) {
+  static create(first2, second, third) {
     if (second instanceof ZodType2) {
       return new _ZodRecord({
-        keyType: first,
+        keyType: first2,
         valueType: second,
         typeName: ZodFirstPartyTypeKind2.ZodRecord,
         ...processCreateParams(third)
@@ -34512,7 +35215,7 @@ var ZodRecord2 = class _ZodRecord extends ZodType2 {
     }
     return new _ZodRecord({
       keyType: ZodString2.create(),
-      valueType: first,
+      valueType: first2,
       typeName: ZodFirstPartyTypeKind2.ZodRecord,
       ...processCreateParams(second)
     });
@@ -40194,7 +40897,7 @@ function validateToolName(name) {
     warnings.push("Tool name starts or ends with a dot, which may cause parsing issues in some contexts");
   }
   if (!TOOL_NAME_REGEX.test(name)) {
-    const invalidChars = name.split("").filter((char) => !/[A-Za-z0-9._-]/.test(char)).filter((char, index, arr) => arr.indexOf(char) === index);
+    const invalidChars = name.split("").filter((char) => !/[A-Za-z0-9._-]/.test(char)).filter((char, index, arr2) => arr2.indexOf(char) === index);
     warnings.push(`Tool name contains invalid characters: ${invalidChars.map((c) => `"${c}"`).join(", ")}`, "Allowed characters are: A-Z, a-z, 0-9, underscore (_), dash (-), and dot (.)");
     return {
       isValid: false,
@@ -41244,34 +41947,37 @@ Mode: ${backend.kind === "live" ? "live (driving the open Kinetra window)" : "he
   );
   server.registerTool(
     "doc_open",
-    { title: "Open file", description: "Open an .anima file (absolute path) as the current document.", inputSchema: { path: external_exports.string() } },
+    { title: "Open file", description: "Open an .anima file, or a Lottie .json converted to editable layers, as the current document (absolute path).", inputSchema: { path: external_exports.string() } },
     guard(async ({ path }) => {
-      await backend.load(readDocument(safePath(path)));
-      return text(await backend.execute("doc.inspect"));
+      const warnings = [];
+      await backend.load(openAny(safePath(path), warnings));
+      const r = await backend.execute("doc.inspect");
+      return text(warnings.length ? { ...r, warnings } : r);
     })
   );
   server.registerTool(
     "doc_import",
     {
       title: "Import file",
-      description: "Import an .svg (becomes editable paths/groups) or a raster image (.png/.jpg/.webp, embedded as an image node) into the current document. Optional width (px) to fit, and x,y centre for images / top-left for SVG.",
+      description: "Import an .svg (becomes editable paths/groups), a Lottie .json (editable layers with keyframes) or a raster image (.png/.jpg/.webp, embedded as an image node) into the current document. Optional width (px) to fit, and x,y centre for images and Lottie / top-left for SVG.",
       inputSchema: { path: external_exports.string(), width: external_exports.number().positive().optional(), x: external_exports.number().optional(), y: external_exports.number().optional() }
     },
     guard(async ({ path, width, x, y }) => {
       const abs = safePath(path);
       if (abs.toLowerCase().endsWith(".svg")) {
         const svg = readFileSync3(abs, "utf8");
-        return text(await backend.execute("import.svg", { svg, width, x, y, name: basename(abs).replace(/\.svg$/i, "") }));
+        return text(await backend.execute("import.svg", { svg, width, x, y, name: basename2(abs).replace(/\.svg$/i, "") }));
       }
+      if (abs.toLowerCase().endsWith(".json")) return text(await backend.execute("import.lottie", { lottie: readFileSync3(abs, "utf8"), width, x, y, name: basename2(abs).replace(/\.json$/i, "") }));
       const mime = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" }[abs.split(".").pop().toLowerCase()];
-      if (!mime) throw new Error("Use .svg, .png, .jpg, .webp or .gif");
+      if (!mime) throw new Error("Use .svg, .json (Lottie), .png, .jpg, .webp or .gif");
       const data = readFileSync3(abs);
       const img = await loadImage2(data);
       const doc = await backend.document();
       const w = width ?? Math.min(img.width, doc.width * 0.8);
       const h = img.height / img.width * w;
       const src = `data:${mime};base64,${data.toString("base64")}`;
-      return text(await backend.execute("node.add", { type: "image", props: { name: basename(abs), src, width: Math.round(w), height: Math.round(h), transform: { x: x ?? doc.width / 2, y: y ?? doc.height / 2 } } }));
+      return text(await backend.execute("node.add", { type: "image", props: { name: basename2(abs), src, width: Math.round(w), height: Math.round(h), transform: { x: x ?? doc.width / 2, y: y ?? doc.height / 2 } } }));
     })
   );
   server.registerTool(
@@ -41337,6 +42043,7 @@ Usage ("anima" is an alias of "kinetra"):
   kinetra batch <file.anima> <steps.json | ->           run [{command, params}] as one step and save
   kinetra export <file.anima> <out> [--time s] [--scale n] [--fps n] [--loops n]
                                                           out: .json (Lottie) .html (interactive) .svg .png .mp4 .webm .mov .gif .anima
+  kinetra export <lottie.json> <out>                      Lottie files work as input for export, inspect and sheet
   kinetra sheet <file.anima> <out.png> [--frames 8] [--keys]
                                                           contact sheet (--keys: sample around keyframes)
   kinetra commands [--filter text] [--json]
@@ -41386,7 +42093,14 @@ async function main2(argv = process.argv.slice(2)) {
       root: { type: "string", multiple: true }
     }
   });
-  const num = (v) => v === void 0 ? void 0 : Number(v);
+  const open2 = (file2) => {
+    const warnings = [];
+    const doc = openAny(file2, warnings);
+    for (const w of warnings) process.stderr.write(`Lottie import: ${w}
+`);
+    return doc;
+  };
+  const num2 = (v) => v === void 0 ? void 0 : Number(v);
   const [cmd, ...rest] = pos;
   if (o.version) return print(`${PRODUCT_NAME} ${ANIMA_VERSION}
 ${ATTRIBUTION}`);
@@ -41395,11 +42109,11 @@ ${ATTRIBUTION}`);
     case "new": {
       const file2 = rest[0] ?? fail("new: missing <file.anima>");
       if (existsSync2(file2)) fail(`${file2} already exists`);
-      writeDocument(file2, createDocument({ name: file2.replace(/^.*\//, "").replace(/\.anima$/, ""), width: num(o.width), height: num(o.height), background: o.background, fps: num(o.fps) }));
+      writeDocument(file2, createDocument({ name: file2.replace(/^.*\//, "").replace(/\.anima$/, ""), width: num2(o.width), height: num2(o.height), background: o.background, fps: num2(o.fps) }));
       return print({ created: file2 });
     }
     case "inspect": {
-      const ed = createEditor(readDocument(rest[0] ?? fail("inspect: missing file")));
+      const ed = createEditor(open2(rest[0] ?? fail("inspect: missing file")));
       return print(ed.execute("doc.inspect"));
     }
     case "run": {
@@ -41424,12 +42138,12 @@ ${ATTRIBUTION}`);
     case "export": {
       const [file2, out] = rest;
       if (!file2 || !out) fail("export: usage kinetra export <file.anima> <out>");
-      return print(await exportTo(readDocument(file2), out, { time: num(o.time), scale: num(o.scale), fps: num(o.fps), loops: num(o.loops) }));
+      return print(await exportTo(open2(file2), out, { time: num2(o.time), scale: num2(o.scale), fps: num2(o.fps), loops: num2(o.loops) }));
     }
     case "sheet": {
       const [file2, out] = rest;
       if (!file2 || !out) fail("sheet: usage kinetra sheet <file.anima> <out.png>");
-      writeFileSync2(out, await renderContactSheet(readDocument(file2), { frames: num(o.frames), mode: o.keys ? "keys" : "even" }));
+      writeFileSync2(out, await renderContactSheet(open2(file2), { frames: num2(o.frames), mode: o.keys ? "keys" : "even" }));
       return print({ path: out });
     }
     case "commands": {

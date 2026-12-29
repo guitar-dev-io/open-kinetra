@@ -22,6 +22,7 @@ stroke: "#hex" | null | {paint, width, join:"round", cap:"round"}.
 
 ## Animation
 anim.new creates a timeline and makes it active. keyframe.set {nodeId, prop, time, value, ease}.
+keyframe.copy + keyframe.paste {clip, time, nodeIds} repeat a move later or give it to other layers.
 Props: transform.x/y/rotation/scaleX/scaleY/originX/originY, opacity, width, height, cornerRadius,
 radius, innerRadius, fill.color, stroke.width, stroke.paint.color, blur, shadow.x/y/blur/color,
 trimStart, trimEnd, trimOffset, fontSize, letterSpacing, points (path morph: same point count).
@@ -44,7 +45,8 @@ Animate the layers inside the main: every instance follows.
 5. export: .anima (editable), .json (Lottie), .svg, .png, .mp4, .webm, .gif
 
 Editing: node.copy / node.paste (fragments with animation), node.align, node.distribute,
-node.convertToPath, path.setPoint / insertPoint / deletePoint, import.svg {svg} or the doc_import tool.
+node.convertToPath, path.setPoint / insertPoint / deletePoint, import.svg {svg}, import.lottie {lottie} or the doc_import tool
+(.svg, Lottie .json, images). Lottie imports keep keyframes; read the returned warnings.
 
 Tips: render_contact_sheet with mode "keys" never misses short events. Use command_batch for many steps (one undo step, atomic). doc.inspect lists ids and bounds.
 Invalid params return a readable error naming the field; fix and retry.
