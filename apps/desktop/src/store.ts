@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
-import { createEditor, evaluate, getProp, loadImages, setTextMeasurer, StateMachineRuntime, type AnimaDocument, type NodePatchInput } from "@raveanima/core";
+import { createEditor, evaluate, getProp, loadImages, setTextMeasurer, StateMachineRuntime, type AnimaDocument, type NodePatchInput } from "@kinetra/core";
 
-export type Tool = "select" | "rect" | "ellipse" | "polygon" | "star" | "pen" | "text";
+export type Tool = "select" | "rect" | "ellipse" | "polygon" | "star" | "pen" | "text" | "hand" | "zoom";
 export type Mode = "design" | "animate";
 
 export interface SelectedKey {
@@ -18,7 +18,8 @@ export interface UiState {
   panX: number;
   panY: number;
   filePath: string | null;
-  selectedKey: SelectedKey | null;
+  /** Keyframes selected in the timeline; the last one is the primary (its curve shows in the inspector). */
+  selectedKeys: SelectedKey[];
   /** Path being edited point by point (double-click a path). */
   editPath: string | null;
   collapsed: Record<string, boolean>;
@@ -27,9 +28,16 @@ export interface UiState {
   /** Interactive preview of the state machine on the canvas. */
   smPreview: boolean;
   toast: { text: string; error?: boolean; id: number } | null;
-  agent: { connected: boolean; busy: boolean; last: string | null };
+  /** Layer whose name is being edited in the Layers panel. */
+  renaming: string | null;
+  /** Canvas only, every panel hidden. */
+  focus: boolean;
+  /** Clean playback on the stage: no handles, nothing editable. */
+  preview: boolean;
+  savedAt: number | null;
   exportOpen: boolean;
   aboutOpen: boolean;
+  shortcutsOpen: boolean;
 }
 
 export const editor = createEditor();
@@ -70,24 +78,37 @@ let ui: UiState = {
   panX: 0,
   panY: 0,
   filePath: null,
-  selectedKey: null,
+  selectedKeys: [],
   editPath: null,
   collapsed: {},
   bottomTab: "timeline",
   activeSm: null,
   smPreview: false,
   toast: null,
-  agent: { connected: false, busy: false, last: null },
+  renaming: null,
+  focus: false,
+  preview: false,
+  savedAt: null,
   exportOpen: false,
   aboutOpen: false,
+  shortcutsOpen: false,
 };
 
+// Two clocks: `version` ticks on everything including each playback frame, `structure` only when the document,
+// selection or panel state changed. Panels that do not show live values follow `structure` and stay idle while playing.
 let version = 0;
+let structure = 0;
 const listeners = new Set<() => void>();
-const bump = () => {
+const bump = (live = false) => {
   version++;
+  if (!live) structure++;
   for (const l of listeners) l();
 };
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => void listeners.delete(l);
+};
+const VIEW_KEYS = new Set(["zoom", "panX", "panY"]);
 editor.subscribe(() => {
   syncImages();
   if (ui.editPath && editor.doc.nodes[ui.editPath]?.type !== "path") ui = { ...ui, editPath: null };
@@ -99,7 +120,7 @@ export function setUi(patch: Partial<UiState>) {
   ui = { ...ui, ...patch };
   if (ui.smPreview && !wasPreview) startPreview();
   if (!ui.smPreview) smRuntime = null;
-  bump();
+  bump(Object.keys(patch).every((k) => VIEW_KEYS.has(k)));
 }
 
 /** The running state machine while previewing (null otherwise). */
@@ -118,7 +139,7 @@ function startPreview() {
     if (!ui.smPreview || !smRuntime) return;
     smRuntime.advance(Math.min(0.1, (now - last) / 1000));
     last = now;
-    bump();
+    bump(true);
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
@@ -132,13 +153,17 @@ export const getUi = () => ui;
 
 /** Re-render on any editor or UI change. Returns the version so components can memo on it. */
 export function useStore(): number {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => version,
-  );
+  return useSyncExternalStore(subscribe, () => version);
+}
+
+/** Re-render on document, selection and panel changes, but not on playback frames, pan or zoom. */
+export function useStructure(): number {
+  return useSyncExternalStore(subscribe, () => structure);
+}
+
+/** Re-render only when a derived primitive changes. */
+export function useValue<T extends string | number | boolean | null>(get: () => T): T {
+  return useSyncExternalStore(subscribe, get);
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -222,7 +247,7 @@ export function setTime(t: number) {
   const anim = d.animations.find((a) => a.id === d.activeAnimation);
   const max = anim?.duration ?? 0;
   editor.state.time = Math.max(0, Math.min(max, t));
-  bump();
+  bump(true);
 }
 
 // ---------- autosave ----------

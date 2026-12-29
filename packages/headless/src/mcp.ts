@@ -5,7 +5,7 @@ import { loadImage } from "@napi-rs/canvas";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { ANIMA_VERSION, createEditor } from "@raveanima/core";
+import { ANIMA_VERSION, createEditor } from "@kinetra/core";
 import type { Backend } from "./backend.js";
 import { GUIDE } from "./guide.js";
 import { exportTo, readDocument } from "./io.js";
@@ -46,8 +46,8 @@ export function buildServer({ backend, roots = [homedir()] }: McpOptions): McpSe
 
   server.registerTool(
     "anima_guide",
-    { title: "How to use RaveAnima", description: "Read first: coordinate system, node types, animation model and the recommended workflow.", inputSchema: {} },
-    async () => text(`${GUIDE}\nMode: ${backend.kind === "live" ? "live (driving the open RaveAnima window)" : "headless (in-memory document)"}`),
+    { title: "How to use Kinetra", description: "Read first: coordinate system, node types, animation model and the recommended workflow.", inputSchema: {} },
+    async () => text(`${GUIDE}\nMode: ${backend.kind === "live" ? "live (driving the open Kinetra window)" : "headless (in-memory document)"}`),
   );
 
   server.registerTool(

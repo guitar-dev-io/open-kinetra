@@ -1,7 +1,7 @@
-/** Primer returned by the anima_guide MCP tool and `raveanima guide` (alias `anima guide`). Keep it short: agents read it every session. */
-export const GUIDE = `# RaveAnima for agents
+/** Primer returned by the anima_guide MCP tool and `kinetra guide` (alias `anima guide`). Keep it short: agents read it every session. */
+export const GUIDE = `# Kinetra for agents
 
-RaveAnima is a 2D vector design and animation editor. Everything (UI, CLI, MCP) runs the same commands.
+Kinetra is a 2D vector design and animation editor. Everything (UI, CLI, MCP) runs the same commands.
 
 ## Coordinates
 - Artboard: doc.width x doc.height px, origin top-left, y grows down.

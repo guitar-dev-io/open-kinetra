@@ -24,8 +24,10 @@ import type { AnimaDocument } from "./types.js";
 
 export const ANIMA_VERSION = "0.2.0";
 /** Product name shown to people. Internal ids (`anima` CLI alias, `.anima` files, MCP tool names, bridge) keep the old name. */
-export const PRODUCT_NAME = "RaveAnima";
-export const ATTRIBUTION = "Developed by Dias Zhumagaliyev: https://dias.now · hello@dias.now";
+export const PRODUCT_NAME = "Kinetra";
+export const TAGLINE = "Open Source. Infinite Motion.";
+/** Kinetra is a fork: the original author stays credited wherever the product introduces itself. */
+export const ATTRIBUTION = "Based on RaveAnima by Dias Zhumagaliyev: https://dias.now · hello@dias.now";
 
 /** An editor with every built-in command registered. */
 export function createEditor(doc?: AnimaDocument): Editor {

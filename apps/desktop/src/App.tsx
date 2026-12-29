@@ -1,17 +1,24 @@
 import { useEffect } from "react";
-import { getAnimation, localTime } from "@raveanima/core";
-import { Canvas } from "./canvas/Canvas";
-import { Inspector } from "./panels/Inspector";
-import { Layers } from "./panels/Layers";
+import { getAnimation, localTime } from "@kinetra/core";
+import { fitView, zoomBy, zoomTo } from "./canvas/viewport";
+import { RightPanel } from "./panels/Inspector";
+import { LeftPanel } from "./panels/Layers";
 import { Modals } from "./panels/Modals";
-import { Timeline } from "./panels/Timeline";
+import { Stage } from "./panels/Stage";
 import { StateMachinePanel } from "./panels/StateMachine";
-import { TopBar } from "./panels/TopBar";
-import { editor, editProp, currentValue, getUi, run, setTime, setUi, useStore, copySelection, pasteClipboard, readAutosave, clearAutosave, toast, type Tool } from "./store";
+import { StatusBar } from "./panels/StatusBar";
+import { deleteSelectedKeys, Timeline } from "./panels/Timeline";
+import { setMode, Toolbar, TopBar } from "./panels/TopBar";
+import { editor, editProp, currentValue, getUi, run, setTime, setUi, useStructure, copySelection, pasteClipboard, readAutosave, toast, type Tool } from "./store";
 import { newDocument, openDocument, saveDocument, startBridge, pickAndImport } from "./platform";
+import { enterPreview, exitPreview, toggleFocus } from "./preview";
 import { loadExample } from "./example";
+import { Splitter } from "./ui/controls";
+import { MenuHost } from "./ui/Menu";
+import { TooltipHost } from "./ui/Tooltip";
+import { getWorkspace, NARROW, setWorkspace, sideShown, useWindowWidth, useWorkspace } from "./workspace";
 
-const TOOL_KEYS: Record<string, Tool> = { v: "select", r: "rect", o: "ellipse", u: "polygon", s: "star", p: "pen", t: "text" };
+const TOOL_KEYS: Record<string, Tool> = { v: "select", r: "rect", o: "ellipse", u: "polygon", s: "star", p: "pen", t: "text", h: "hand", z: "zoom" };
 
 function usePlayback() {
   useEffect(() => {
@@ -58,8 +65,13 @@ function useShortcuts() {
       const sel = editor.state.selection;
       const ui = getUi();
       // Preview is read-only: Escape leaves it, editing shortcuts wait.
-      if (ui.smPreview) {
-        if (k === "escape") setUi({ smPreview: false });
+      if (ui.exportOpen || ui.aboutOpen || ui.shortcutsOpen) return;
+      if (ui.smPreview || ui.preview) {
+        if (k === "escape") ui.preview ? exitPreview() : setUi({ smPreview: false });
+        else if (e.code === "Space" && !ui.smPreview) {
+          if (!e.repeat) spaceDown = performance.now();
+          e.preventDefault();
+        } else if (mod || e.key === "Tab") e.preventDefault();
         return;
       }
       if (mod) {
@@ -78,6 +90,12 @@ function useShortcuts() {
           g: () => (e.shiftKey ? sel.length === 1 && run("node.ungroup", { id: sel[0] }) : sel.length && run("node.group", { ids: sel })),
           a: () => run("select.set", { ids: [...editor.doc.root] }),
           "]": () => sel.forEach((id) => run("node.reorder", { id, to: e.shiftKey ? "top" : "up" })),
+          enter: enterPreview,
+          "\\": toggleFocus,
+          "=": () => zoomBy(1.25),
+          "+": () => zoomBy(1.25),
+          "-": () => zoomBy(1 / 1.25),
+          "0": () => zoomTo(1),
           "[": () => sel.forEach((id) => run("node.reorder", { id, to: e.shiftKey ? "bottom" : "down" })),
         };
         if (map[k]) {
@@ -93,20 +111,17 @@ function useShortcuts() {
       }
       if (e.key === "Tab") {
         e.preventDefault();
-        const mode = ui.mode === "design" ? "animate" : "design";
-        if (mode === "animate" && !editor.doc.activeAnimation) run("anim.new", { name: "Animation 1", duration: 2 });
-        setUi({ mode, playing: false });
+        setUi({ playing: false });
+        setMode(ui.mode === "design" ? "animate" : "design");
         return;
       }
       if (e.key === "Delete" || e.key === "Backspace") {
-        if (ui.selectedKey) {
-          run("keyframe.delete", ui.selectedKey);
-          setUi({ selectedKey: null });
-        } else if (sel.length) run("node.delete", { ids: sel });
+        if (ui.selectedKeys.length) deleteSelectedKeys();
+        else if (sel.length) run("node.delete", { ids: sel });
         return;
       }
       if (e.key === "Escape") {
-        setUi({ selectedKey: null, tool: "select", exportOpen: false, aboutOpen: false });
+        setUi({ selectedKeys: [], tool: "select" });
         run("select.set", { ids: [] });
         return;
       }
@@ -128,7 +143,10 @@ function useShortcuts() {
         editor.batch(sel.flatMap((id) => ["transform.x", "transform.y", "transform.rotation", "transform.scaleX", "transform.scaleY", "opacity"].map((prop) => ({ command: "keyframe.set", params: { nodeId: id, prop, time, value: currentValue(id, prop) } }))));
         return;
       }
-      if (e.key === "!" || (e.shiftKey && e.code === "Digit1")) return (window as unknown as { __animaFit?: () => void }).__animaFit?.();
+      if (e.key === "!" || (e.shiftKey && e.code === "Digit1")) return fitView();
+      if (e.key === "?") return setUi({ shortcutsOpen: true });
+      if (e.key === "Home" || e.key === "End") return setTime(e.key === "Home" ? 0 : Infinity);
+      if (k === "g") return setWorkspace({ grid: !getWorkspace().grid });
       if (e.key === "," || e.key === ".") {
         const fps = editor.doc.fps;
         setTime(Math.round(editor.state.time * fps + (e.key === "," ? -1 : 1)) / fps);
@@ -153,7 +171,7 @@ function useShortcuts() {
 }
 
 export function App() {
-  useStore();
+  useStructure();
   usePlayback();
   useShortcuts();
   useEffect(() => {
@@ -180,21 +198,40 @@ export function App() {
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, []);
   const ui = getUi();
+  const ws = useWorkspace();
+  const windowWidth = useWindowWidth();
+  const narrow = windowWidth < NARROW;
+  const left = !ui.focus && sideShown("left", narrow);
+  const right = !ui.focus && sideShown("right", narrow);
+  const bottom = !ui.focus && ws.bottom;
+  // Side panels give way before the canvas gets too small to work on.
+  const room = Math.max(0, windowWidth - 360);
+  const squeeze = narrow ? 1 : Math.min(1, room / ((left ? ws.leftW : 0) + (right ? ws.rightW : 0) || 1));
+  const vars = {
+    "--left": `${left && !narrow ? Math.floor(ws.leftW * squeeze) : 0}px`,
+    "--right": `${right && !narrow ? Math.floor(ws.rightW * squeeze) : 0}px`,
+    "--bottom": `${bottom ? ws.bottomH : 0}px`,
+  } as React.CSSProperties;
   return (
-    <div className="app">
-      <TopBar />
-      <Layers />
-      <Canvas />
-      <Inspector />
-      {ui.bottomTab === "sm" ? <StateMachinePanel /> : <Timeline />}
+    <div className={`app ${ui.focus ? "focus" : ""} ${narrow ? "narrow" : ""} ${ui.preview ? "preview" : ""}`} style={vars}>
+      {!ui.focus && <TopBar />}
+      {!ui.focus && <Toolbar />}
+      <Stage />
+      {left && <LeftPanel />}
+      {right && <RightPanel />}
+      {bottom && (ui.bottomTab === "sm" ? <StateMachinePanel /> : <Timeline />)}
+      {!ui.focus && <StatusBar />}
+      {left && !narrow && <Splitter area="at-left" axis="x" dir={1} value={ws.leftW} label="Resize layers panel" onChange={(leftW) => setWorkspace({ leftW })} onReset={() => setWorkspace({ leftW: 260 })} />}
+      {right && !narrow && <Splitter area="at-right" axis="x" dir={-1} value={ws.rightW} label="Resize inspector" onChange={(rightW) => setWorkspace({ rightW })} onReset={() => setWorkspace({ rightW: 300 })} />}
+      {bottom && <Splitter area="at-bottom" axis="y" dir={-1} value={ws.bottomH} label="Resize timeline" onChange={(bottomH) => setWorkspace({ bottomH })} onReset={() => setWorkspace({ bottomH: 264 })} />}
       <Modals />
+      <MenuHost />
+      <TooltipHost />
       {ui.toast && (
-        <div key={ui.toast.id} className={`toast ${ui.toast.error ? "err" : ""}`} style={{ bottom: 252 }}>
+        <div key={ui.toast.id} role={ui.toast.error ? "alert" : "status"} className={`toast ${ui.toast.error ? "err" : ""}`}>
           {ui.toast.text}
         </div>
       )}
     </div>
   );
 }
-
-export { loadExample };

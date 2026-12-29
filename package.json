@@ -1,8 +1,8 @@
 {
-  "name": "raveanima",
+  "name": "open-kinetra",
   "private": true,
   "version": "0.2.0",
-  "description": "RaveAnima: desktop 2D vector design and animation editor, built for humans and AI agents",
+  "description": "Open-source, AI-powered vector animation and Lottie design studio.",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -15,11 +15,11 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "build": "npm run test && npm run typecheck && npm run build -w @raveanima/player && npm run build -w @raveanima/headless && npm run build -w @raveanima/desktop",
+    "build": "npm run test && npm run typecheck && npm run build -w @kinetra/player && npm run build -w @kinetra/headless && npm run build -w @kinetra/desktop",
     "anima": "node packages/headless/dist/anima.js",
-    "raveanima": "node packages/headless/dist/anima.js",
-    "desktop": "npm run tauri -w @raveanima/desktop -- dev",
-    "desktop:build": "npm run tauri -w @raveanima/desktop -- build"
+    "kinetra": "node packages/headless/dist/anima.js",
+    "desktop": "npm run tauri -w @kinetra/desktop -- dev",
+    "desktop:build": "npm run tauri -w @kinetra/desktop -- build"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
@@ -29,9 +29,9 @@
     "vitest": "^5.0.5"
   },
   "author": "Dias Zhumagaliyev <hello@dias.now> (https://dias.now)",
-  "homepage": "https://github.com/vibecoderkz/raveanima",
+  "homepage": "https://github.com/guitar-dev-io/open-kinetra",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/vibecoderkz/raveanima.git"
+    "url": "git+https://github.com/guitar-dev-io/open-kinetra.git"
   }
 }

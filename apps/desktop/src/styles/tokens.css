@@ -1,0 +1,62 @@
+/* Design tokens. Components only use these variables, never raw colours, so both themes stay in sync.
+   canvas/colors.ts reads --accent, --canvas-* from here for the overlays it draws. */
+:root {
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s6: 24px;
+  --r-s: 6px; --r: 8px;
+  --control: 28px;
+  --row: 32px;
+  --ft: "SFT", -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --fast: 120ms;
+}
+:root, :root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #171a21;
+  --surface: #1e222b;
+  --elevated: #282d38;
+  --hover: #2f3542;
+  --border: #343a46;
+  --text: #f1f3f7;
+  --text-2: #9ca3af;
+  --text-3: #858d9b;
+  --accent: #8295ff;
+  --accent-hover: #97a7ff;
+  --on-accent: #11141b;
+  --accent-soft: #8295ff2b;
+  --accent-2: #b28cff;
+  --ok: #4ac585;
+  --warn: #e9b44c;
+  --danger: #ff7b7b;
+  --danger-soft: #ff7b7b1f;
+  --scrim: #0b0d12b3;
+  --shadow: 0 0 0 1px #00000040, 0 12px 32px #00000073;
+  --canvas-dot: #ffffff1a;
+  --canvas-grid: #8295ff;
+  --check: #3b4250;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #eceef3;
+  --surface: #ffffff;
+  --elevated: #f1f3f7;
+  --hover: #e6e9f0;
+  --border: #d9dde6;
+  --text: #171a21;
+  --text-2: #586072;
+  --text-3: #687084;
+  --accent: #4c60e6;
+  --accent-hover: #3d50d2;
+  --on-accent: #ffffff;
+  --accent-soft: #4c60e61f;
+  --accent-2: #8a4fe0;
+  --ok: #15803d;
+  --warn: #a16207;
+  --danger: #c93434;
+  --danger-soft: #c9343414;
+  --scrim: #171a2166;
+  --shadow: 0 0 0 1px #171a210f, 0 12px 32px #171a2129;
+  --canvas-dot: #171a2124;
+  --canvas-grid: #4c60e6;
+  --check: #cfd4de;
+}

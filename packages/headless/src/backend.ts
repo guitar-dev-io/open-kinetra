@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { createEditor, type AnimaDocument, type Editor } from "@raveanima/core";
+import { createEditor, type AnimaDocument, type Editor } from "@kinetra/core";
 
 /**
  * Where commands run: an in-process editor (headless) or the open desktop window (live bridge).
@@ -46,7 +46,7 @@ export class BridgeBackend implements Backend {
     try {
       this.token = readFileSync(tokenFile, "utf8").trim();
     } catch {
-      throw new Error(`Bridge token not found at ${tokenFile}. Start the RaveAnima desktop app first (it writes the token on launch).`);
+      throw new Error(`Bridge token not found at ${tokenFile}. Start the Kinetra desktop app first (it writes the token on launch).`);
     }
   }
 
@@ -59,7 +59,7 @@ export class BridgeBackend implements Backend {
         body: JSON.stringify({ method, params }),
       });
     } catch {
-      throw new Error(`Cannot reach the RaveAnima window at ${this.url}. Is the desktop app open?`);
+      throw new Error(`Cannot reach the Kinetra window at ${this.url}. Is the desktop app open?`);
     }
     const body = (await res.json()) as { ok: boolean; result?: unknown; error?: string };
     if (!body.ok) throw new Error(body.error ?? `Bridge error ${res.status}`);

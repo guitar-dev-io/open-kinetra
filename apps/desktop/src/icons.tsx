@@ -1,11 +1,12 @@
 // Heroicons (outline, 24px grid, MIT) plus a few shape glyphs drawn in the same stroke style.
 const P: Record<string, string> = {
-  cursor: "M15.042 21.672 13.684 16.6m0 0-2.51 2.225.569-9.47 5.227 7.917-3.286-.672ZM12 2.25V4.5m5.834.166-1.591 1.591M20.25 10.5H18M7.757 14.743l-1.59 1.59M6 10.5H3.75m4.007-4.243-1.59-1.59",
+  cursor: "M5.25 3.75 19.5 10.5l-6.3 2.1-2.55 6.15-5.4-15Z",
   rect: "M4.5 5.25h15a.75.75 0 0 1 .75.75v12a.75.75 0 0 1-.75.75h-15a.75.75 0 0 1-.75-.75V6a.75.75 0 0 1 .75-.75Z",
   ellipse: "M12 3.75a8.25 8.25 0 1 0 0 16.5 8.25 8.25 0 0 0 0-16.5Z",
   polygon: "M12 3 20.25 9 17.1 19.5H6.9L3.75 9 12 3Z",
   star: "M11.48 3.499a.562.562 0 0 1 1.04 0l2.125 5.111a.563.563 0 0 0 .475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 0 0-.182.557l1.285 5.385a.562.562 0 0 1-.84.61l-4.725-2.885a.562.562 0 0 0-.586 0L6.982 20.54a.562.562 0 0 1-.84-.61l1.285-5.386a.562.562 0 0 0-.182-.557l-4.204-3.602a.562.562 0 0 1 .321-.988l5.518-.442a.563.563 0 0 0 .475-.345L11.48 3.5Z",
   pen: "m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125",
+  nib: "M12 3.75 16.5 12l-2.4 5.25H9.9L7.5 12 12 3.75Zm0 0v7.5m1.1 1.1a1.1 1.1 0 1 1-2.2 0 1.1 1.1 0 0 1 2.2 0ZM9.75 20.25h4.5",
   path: "M3.75 17.25c3-9 6-9 8.25-4.5s5.25 4.5 8.25-4.5",
   group: "M2.25 12.75V12A2.25 2.25 0 0 1 4.5 9.75h15A2.25 2.25 0 0 1 21.75 12v.75m-8.69-6.44-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z",
   undo: "M9 15 3 9m0 0 6-6M3 9h12a6 6 0 0 1 0 12h-3",
@@ -30,13 +31,31 @@ const P: Record<string, string> = {
   chevronRight: "m8.25 4.5 7.5 7.5-7.5 7.5",
   x: "M6 18 18 6M6 6l12 12",
   arrows: "M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15",
+  hand: "M10.05 4.575a1.575 1.575 0 1 0-3.15 0v3m3.15-3v-1.5a1.575 1.575 0 0 1 3.15 0v1.5m-3.15 0 .075 5.925m3.075.75V4.575m0 0a1.575 1.575 0 0 1 3.15 0V15M6.9 7.575a1.575 1.575 0 1 0-3.15 0v8.175a6.75 6.75 0 0 0 6.75 6.75h2.018a5.25 5.25 0 0 0 3.712-1.538l1.732-1.732a5.25 5.25 0 0 0 1.538-3.712l.003-2.024a.668.668 0 0 1 .198-.471 1.575 1.575 0 1 0-2.228-2.228 3.818 3.818 0 0 0-1.12 2.687M6.9 7.575V12m6.27 4.318A4.49 4.49 0 0 1 16.35 15m.002 0h-.002",
+  search: "m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z",
+  check: "m4.5 12.75 6 6 9-13.5",
+  checkCircle: "M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+  export: "M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5",
+  link: "M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244",
+  loop: "M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99",
+  grid: "M3.75 3.75h16.5v16.5H3.75ZM9.25 3.75v16.5M14.75 3.75v16.5M3.75 9.25h16.5M3.75 14.75h16.5",
+  panelLeft: "M3.75 4.5h16.5v15H3.75ZM9 4.5v15",
+  panelRight: "M3.75 4.5h16.5v15H3.75ZM15 4.5v15",
+  panelBottom: "M3.75 4.5h16.5v15H3.75ZM3.75 14.25h16.5",
+  copy: "M8.25 8.25h12v12h-12ZM15.75 8.25v-4.5h-12v12h4.5",
+  keyboard: "M2.25 6h19.5v12H2.25ZM5.75 9.5h.01M9 9.5h.01M12 9.5h.01M15 9.5h.01M18.25 9.5h.01M5.75 14.5h.01M8.5 14.5h7M18.25 14.5h.01",
+  keyframe: "M12 3.5 20.5 12 12 20.5 3.5 12Z",
+  alignStart: "M4 3.75v16.5M7.5 6.75h12v3.75h-12ZM7.5 13.5H15v3.75H7.5Z",
+  alignMid: "M12 3.75v3m0 3.75v3m0 3.75v3M6 6.75h12v3.75H6ZM8.25 13.5h7.5v3.75h-7.5Z",
+  alignEnd: "M20 3.75v16.5M4.5 6.75h12v3.75h-12ZM9 13.5h7.5v3.75H9Z",
+  distribute: "M4 3.75v16.5M20 3.75v16.5M9 7.5h6v9H9Z",
 };
 
 export type IconName = keyof typeof P;
 
-export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
+export function Icon({ name, size = 16, rotate }: { name: IconName; size?: number; rotate?: number }) {
   return (
-    <svg className="i" viewBox="0 0 24 24" style={{ width: size, height: size }} aria-hidden>
+    <svg className="i" viewBox="0 0 24 24" style={{ width: size, height: size, rotate: rotate ? `${rotate}deg` : undefined }} aria-hidden>
       <path d={P[name]} />
     </svg>
   );
@@ -44,8 +63,19 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
 
 export function PlayIcon({ playing }: { playing: boolean }) {
   return (
-    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden>
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden>
       {playing ? <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /> : <path d="M8 5.5v13a.5.5 0 0 0 .77.42l10-6.5a.5.5 0 0 0 0-.84l-10-6.5A.5.5 0 0 0 8 5.5Z" />}
+    </svg>
+  );
+}
+
+/** Filled transport glyphs, matching the play icon. */
+export function TransportIcon({ kind }: { kind: "start" | "prev" | "next" | "end" }) {
+  const back = kind === "start" || kind === "prev";
+  return (
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden style={{ scale: back ? "-1 1" : undefined }}>
+      <path d="M6 5.6v12.8a.5.5 0 0 0 .78.42l9.6-6.4a.5.5 0 0 0 0-.84l-9.6-6.4A.5.5 0 0 0 6 5.6Z" />
+      {(kind === "start" || kind === "end") && <path d="M17 5h2.5v14H17z" />}
     </svg>
   );
 }

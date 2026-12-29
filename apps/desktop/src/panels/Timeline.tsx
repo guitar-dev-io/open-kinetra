@@ -1,315 +1,479 @@
-import { useEffect, useRef, useState } from "react";
-import { EASE_NAMES, easeToCubic, type Animation, type Ease } from "@raveanima/core";
-import { editor, getUi, run, setTime, setUi, useStore } from "../store";
-import { Diamond, Icon, PlayIcon } from "../icons";
-import { BottomTabs } from "./StateMachine";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { ANIMATABLE_PROPS, EASE_NAMES, getProp } from "@kinetra/core";
+import { currentValue, editor, getUi, run, setTime, setUi, useStore, useStructure, useValue, type SelectedKey } from "../store";
+import { buildRows, moveKeys, parseTimecode, propName, rulerSteps, timecode, type Row } from "../timeline";
+import { Icon, PlayIcon, TransportIcon } from "../icons";
+import { IconButton, Switch } from "../ui/controls";
+import { CommitInput } from "../ui/fields";
+import { Dropdown, openDropdown, openMenu, type MenuItem } from "../ui/Menu";
+import { Thumb } from "../ui/Thumb";
+import { tip } from "../ui/Tooltip";
+import { BottomTabs } from "./BottomTabs";
+import { easeLabel, findKey, liveKeys, setEase } from "./EaseEditor";
 
-const PAD = 24;
-const ROW = 26;
-const PROP_LABEL: Record<string, string> = {
-  "transform.x": "X",
-  "transform.y": "Y",
-  "transform.rotation": "Rotation",
-  "transform.scaleX": "Scale X",
-  "transform.scaleY": "Scale Y",
-  "transform.originX": "Origin X",
-  "transform.originY": "Origin Y",
-  "fill.color": "Fill",
-  "stroke.paint.color": "Stroke",
-  "stroke.width": "Stroke width",
-  cornerRadius: "Corner radius",
-  innerRadius: "Inner radius",
-  points: "Path",
-};
+const PAD = 28;
+const ROW = 30;
+const HEAD = 28;
+const MAX_ZOOM = 40;
 
-type Row = { kind: "node"; nodeId: string; times: number[] } | { kind: "prop"; nodeId: string; prop: string };
+const activeAnim = () => editor.doc.animations.find((a) => a.id === editor.doc.activeAnimation);
+const sameKey = (a: SelectedKey, b: SelectedKey) => a.nodeId === b.nodeId && a.prop === b.prop && Math.abs(a.time - b.time) < 1e-6;
+const refsAt = (row: Row, time: number): SelectedKey[] => row.props.map((prop) => ({ nodeId: row.nodeId, prop, time })).filter((k) => findKey(k));
 
-function buildRows(anim: Animation | undefined): Row[] {
-  const doc = editor.doc;
-  if (!anim) return [];
-  const byNode = new Map<string, string[]>();
-  for (const t of anim.tracks) byNode.set(t.nodeId, [...(byNode.get(t.nodeId) ?? []), t.prop]);
-  for (const id of editor.state.selection) if (!byNode.has(id) && doc.nodes[id]) byNode.set(id, []);
-  const order: string[] = [];
-  const visit = (ids: string[]) => {
-    for (const id of [...ids].reverse()) {
-      order.push(id);
-      const n = doc.nodes[id];
-      if (n?.type === "group") visit(n.children);
-    }
-  };
-  visit(doc.root);
-  const rows: Row[] = [];
-  for (const id of order) {
-    const props = byNode.get(id);
-    if (!props) continue;
-    const times = [...new Set(anim.tracks.filter((t) => t.nodeId === id).flatMap((t) => t.keys.map((k) => k.time)))];
-    rows.push({ kind: "node", nodeId: id, times });
-    for (const prop of props) rows.push({ kind: "prop", nodeId: id, prop });
-  }
-  return rows;
+export function togglePlay() {
+  if (activeAnim()) setUi({ playing: !getUi().playing, mode: "animate" });
 }
 
-export function Timeline() {
+export const deleteSelectedKeys = () => {
+  const keys = liveKeys();
+  if (keys.length) editor.batch(keys.map((k) => ({ command: "keyframe.delete", params: { ...k } })));
+  setUi({ selectedKeys: [] });
+};
+
+function animationMenu(rename: () => void): MenuItem[] {
+  const { animations, activeAnimation } = editor.doc;
+  const anim = activeAnim();
+  return [
+    ...(animations.length ? [{ heading: "Animations" } as MenuItem] : []),
+    ...animations.map((a) => ({
+      label: a.name,
+      checked: a.id === activeAnimation,
+      onSelect: () => {
+        if (a.id !== activeAnimation) run("anim.select", { id: a.id });
+        setUi({ mode: "animate", selectedKeys: [] });
+        setTime(editor.state.time);
+      },
+    })),
+    ...(animations.length ? ["-" as const] : []),
+    { label: "New animation", icon: "plus", onSelect: newAnimation },
+    ...(anim
+      ? ([
+          { label: "Rename", icon: "pen", onSelect: rename },
+          { label: "Delete", icon: "trash", danger: true, onSelect: () => run("anim.delete", { id: anim.id }) },
+        ] as MenuItem[])
+      : []),
+  ];
+}
+
+function newAnimation() {
+  run("anim.new", { name: `Animation ${editor.doc.animations.length + 1}`, duration: 2 });
+  setUi({ mode: "animate", selectedKeys: [] });
+  setTime(0);
+}
+
+function TimeField() {
   useStore();
-  const doc = editor.doc;
-  const ui = getUi();
-  const anim = doc.animations.find((a) => a.id === doc.activeAnimation);
-  const lanes = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(600);
-  useEffect(() => {
-    const ro = new ResizeObserver(([e]) => setWidth(e!.contentRect.width));
-    ro.observe(lanes.current!);
-    return () => ro.disconnect();
-  }, []);
-
-  const dur = anim?.duration ?? 1;
-  const tx = (t: number) => PAD + (t / dur) * (width - PAD * 2);
-  const xt = (x: number) => ((x - PAD) / (width - PAD * 2)) * dur;
-  const snap = (t: number) => Math.max(0, Math.min(dur, Math.round(t * doc.fps) / doc.fps));
-  const rows = buildRows(anim);
-  const time = editor.state.time;
-
-  const scrub = (e: React.PointerEvent) => {
-    if (!anim) return;
-    const r = lanes.current!.getBoundingClientRect();
-    const go = (cx: number) => setTime(snap(xt(cx - r.left)));
-    setUi({ playing: false, selectedKey: null });
-    go(e.clientX);
-    const move = (ev: PointerEvent) => go(ev.clientX);
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-
-  const dragKey = (e: React.PointerEvent, nodeId: string, prop: string, t0: number) => {
-    e.stopPropagation();
-    setUi({ selectedKey: { nodeId, prop, time: t0 } });
-    setTime(t0);
-    const r = lanes.current!.getBoundingClientRect();
-    let cur = t0;
-    const key = `kmove-${Date.now()}`;
-    const move = (ev: PointerEvent) => {
-      const t = snap(xt(ev.clientX - r.left));
-      if (Math.abs(t - cur) < 1e-6) return;
-      const track = anim!.tracks.find((x) => x.nodeId === nodeId && x.prop === prop);
-      if (track?.keys.some((k) => Math.abs(k.time - t) < 1e-6)) return; // don't stack keys
-      run("keyframe.move", { nodeId, prop, time: cur, to: t }, key);
-      cur = t;
-      setUi({ selectedKey: { nodeId, prop, time: t } });
-      setTime(t);
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-
-  const sk = ui.selectedKey;
-  const selTrack = sk && anim?.tracks.find((t) => t.nodeId === sk.nodeId && t.prop === sk.prop);
-  const selKey = selTrack?.keys.find((k) => Math.abs(k.time - sk!.time) < 1e-6);
-  const ticks = Math.max(1, Math.min(dur * 10, Math.floor((width - PAD * 2) / 50)));
-
   return (
-    <section className="time">
-      <div className="tbar">
-        <BottomTabs />
-        <button className="play" title="Play / pause (Space)" disabled={!anim} onClick={() => (anim ? setUi({ playing: !ui.playing, mode: "animate" }) : run("anim.new", {}))}>
-          <PlayIcon playing={ui.playing} />
-        </button>
-        <div className="tc">
-          {time.toFixed(2)}s <small>/ {dur.toFixed(2)}s</small>
-        </div>
-        {anim ? (
-          <>
-            <div className="field" style={{ width: 150 }}>
-              <input
-                key={anim.id + anim.name}
-                defaultValue={anim.name}
-                style={{ paddingLeft: 9 }}
-                onBlur={(e) => e.target.value.trim() && e.target.value !== anim.name && run("anim.update", { name: e.target.value.trim() })}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                }}
-              />
-            </div>
-            <div className="field" style={{ width: 92 }} title="Duration in seconds">
-              <label>Dur</label>
-              <input
-                key={anim.id + anim.duration}
-                defaultValue={anim.duration}
-                onBlur={(e) => {
-                  const v = Number(e.target.value);
-                  if (v > 0 && v !== anim.duration) run("anim.update", { duration: v });
-                }}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                }}
-              />
-            </div>
-            <select className="sel" value={anim.loop} onChange={(e) => run("anim.update", { loop: e.target.value })}>
-              <option value="none">One shot</option>
-              <option value="loop">Loop</option>
-              <option value="pingpong">Ping-pong</option>
-            </select>
-            <div className="spacer" />
-            <span style={{ color: "var(--muted)" }}>{ui.mode === "animate" ? "Edits create keyframes at the playhead" : "Switch to Animate to key properties"}</span>
-            <button className="pill ghost" title="Delete animation" onClick={() => confirm(`Delete "${anim.name}"?`) && run("anim.delete", { id: anim.id })}>
-              <Icon name="trash" />
-            </button>
-          </>
-        ) : (
-          <span style={{ color: "var(--muted)" }}>No animation yet</span>
-        )}
-      </div>
-      {/* names and lanes share one scroller, so a single scrollbar moves both columns; the ruler sticks */}
-      <div className="tbody">
-        <div className="tnames">
-          <div className="tnames-head" />
-          {rows.map((r) =>
-            r.kind === "node" ? (
-              <div key={r.nodeId} className={`trow node ${editor.state.selection.includes(r.nodeId) ? "sel" : ""}`} onClick={() => run("select.set", { ids: [r.nodeId] })}>
-                {doc.nodes[r.nodeId]?.name}
-              </div>
-            ) : (
-              <div key={r.nodeId + r.prop} className={`trow prop ${sk?.nodeId === r.nodeId && sk.prop === r.prop ? "sel" : ""}`}>
-                {PROP_LABEL[r.prop] ?? r.prop}
-                <span className="spacer" />
-                <button
-                  className="keybtn"
-                  title="Remove track"
-                  style={{ color: "var(--faint)" }}
-                  onClick={() => run("track.delete", { nodeId: r.nodeId, prop: r.prop })}
-                >
-                  <Icon name="x" size={12} />
-                </button>
-              </div>
-            ),
-          )}
-        </div>
-        <div className="tlanes" ref={lanes} onPointerDown={scrub} style={{ height: 22 + rows.length * ROW }}>
-          <div className="ruler">
-            {Array.from({ length: ticks + 1 }, (_, i) => {
-              const t = (dur * i) / ticks;
-              return (
-                <span key={i} style={{ position: "absolute", left: tx(t), top: 0, height: 22, borderLeft: "1px solid var(--line2)", paddingLeft: 4, fontSize: 10, lineHeight: "22px", color: "var(--faint)", fontVariantNumeric: "tabular-nums" }}>
-                  {t.toFixed(t % 1 === 0 ? 0 : 1)}s
-                </span>
-              );
-            })}
-            {anim && <div className="playhead-cap" style={{ left: tx(time) - 5 }} />}
-          </div>
-          {!anim && (
-            <div className="tl-empty">
-              <div>
-                <b style={{ color: "var(--ink)", font: "600 14px SFD" }}>Bring it to life</b>
-                <br />
-                Press <span className="kbd">Tab</span> for Animate mode, move the playhead, then change anything.
-              </div>
-            </div>
-          )}
-          {anim && rows.length === 0 && <div className="tl-empty">Select a layer and press <span className="kbd">K</span>, or edit it in Animate mode.</div>}
-          <div style={{ position: "absolute", top: 22, left: 0, right: 0 }}>
-            {rows.map((r, i) => (
-              <div key={i} style={{ position: "absolute", top: i * ROW, left: 0, right: 0, height: ROW, borderBottom: "1px solid #f3f3f1", background: r.kind === "node" ? "#fbfbfa" : undefined }}>
-                {r.kind === "node"
-                  ? r.times.map((t) => <span key={t} style={{ position: "absolute", left: tx(t) - 3, top: ROW / 2 - 3, width: 6, height: 6, borderRadius: 2, background: "var(--faint)", transform: "rotate(45deg)" }} />)
-                  : anim!.tracks
-                      .find((t) => t.nodeId === r.nodeId && t.prop === r.prop)
-                      ?.keys.map((k, ki, arr) => {
-                        const on = sk?.nodeId === r.nodeId && sk.prop === r.prop && Math.abs(sk.time - k.time) < 1e-6;
-                        const next = arr[ki + 1];
-                        return (
-                          <span key={k.time}>
-                            {next && <span style={{ position: "absolute", left: tx(k.time), width: tx(next.time) - tx(k.time), top: ROW / 2 - 1, height: 2, background: k.ease === "hold" ? "repeating-linear-gradient(90deg,#ff3b2e55 0 4px,transparent 4px 8px)" : "#ff3b2e33" }} />}
-                            <span
-                              onPointerDown={(e) => dragKey(e, r.nodeId, r.prop, k.time)}
-                              title={`${k.time.toFixed(2)}s · ${typeof k.ease === "string" ? k.ease : "custom"}`}
-                              style={{ position: "absolute", left: tx(k.time) - 7, top: ROW / 2 - 7, width: 14, height: 14, color: on ? "var(--ink)" : "var(--accent)", display: "grid", placeItems: "center", cursor: "grab" }}
-                            >
-                              <span style={{ width: 11, height: 11, display: "block" }}>
-                                <Diamond />
-                              </span>
-                            </span>
-                          </span>
-                        );
-                      })}
-              </div>
-            ))}
-          </div>
-          {anim && <div style={{ position: "absolute", top: 0, bottom: 0, left: tx(time), width: 1.5, background: "var(--accent)", pointerEvents: "none", zIndex: 3 }} />}
-        </div>
-      </div>
-      {sk && selKey && <EasePopover ease={selKey.ease} label={`${doc.nodes[sk.nodeId]?.name} · ${PROP_LABEL[sk.prop] ?? sk.prop} · ${sk.time.toFixed(2)}s`} onEase={(ease, key) => run("keyframe.setEase", { ...sk, ease }, key)} onDelete={() => (run("keyframe.delete", sk), setUi({ selectedKey: null }))} onClose={() => setUi({ selectedKey: null })} />}
-    </section>
+    <div className="field time">
+      <CommitInput
+        label="Current time"
+        title="Type 1.5, 0:01.50 or 90f"
+        value={timecode(editor.state.time)}
+        onCommit={(raw) => {
+          const t = parseTimecode(raw, editor.doc.fps);
+          if (t !== null) setTime(t);
+        }}
+        onStep={(dir, big) => setTime(editor.state.time + (dir * (big ? 10 : 1)) / editor.doc.fps)}
+      />
+    </div>
   );
 }
 
-function EasePopover({ ease, label, onEase, onDelete, onClose }: { ease: Ease; label: string; onEase: (e: Ease, key?: string) => void; onDelete: () => void; onClose: () => void }) {
-  const cubic = easeToCubic(ease);
-  const svg = useRef<SVGSVGElement>(null);
-  const W = 212, H = 150, M = 22;
-  const px = (x: number) => M + x * (W - M * 2);
-  const py = (y: number) => H - M - y * (H - M * 2);
-  const drag = (i: 0 | 1) => (e: React.PointerEvent) => {
-    e.stopPropagation();
-    const r = svg.current!.getBoundingClientRect();
-    const key = `ease-${Date.now()}`;
-    const start = cubic ?? [0, 0, 1, 1];
-    const move = (ev: PointerEvent) => {
-      const x = Math.min(1, Math.max(0, ((ev.clientX - r.left) * (W / r.width) - M) / (W - M * 2)));
-      const y = Math.round(((H - M - (ev.clientY - r.top) * (H / r.height)) / (H - M * 2)) * 100) / 100;
-      const c = [...start] as [number, number, number, number];
-      c[i * 2] = Math.round(x * 100) / 100;
-      c[i * 2 + 1] = y;
-      onEase({ cubic: c }, key);
-    };
+function Controls({ zoom, onZoom }: { zoom: number; onZoom: (z: number) => void }) {
+  useStructure();
+  const [renaming, setRenaming] = useState(false);
+  const { playing } = getUi();
+  const anim = activeAnim();
+  const { fps } = editor.doc;
+  const step = (d: number) => setTime(Math.round(editor.state.time * fps + d) / fps);
+  if (!anim)
+    return (
+      <div className="tbar">
+        <BottomTabs />
+        <button type="button" className="btn" onClick={newAnimation}>
+          <Icon name="plus" size={14} /> New animation
+        </button>
+      </div>
+    );
+  return (
+    <div className="tbar">
+      <BottomTabs />
+      <button type="button" className="btn primary play" onClick={togglePlay} {...tip(playing ? "Pause" : "Play", "Space")}>
+        <PlayIcon playing={playing} />
+      </button>
+      <span className="transport">
+        <button type="button" className="ib" onClick={() => setTime(0)} {...tip("Go to start", "Home")}><TransportIcon kind="start" /></button>
+        <button type="button" className="ib" onClick={() => step(-1)} {...tip("Previous frame", ",")}><TransportIcon kind="prev" /></button>
+        <button type="button" className="ib" onClick={() => step(1)} {...tip("Next frame", ".")}><TransportIcon kind="next" /></button>
+        <button type="button" className="ib" onClick={() => setTime(anim.duration)} {...tip("Go to end", "End")}><TransportIcon kind="end" /></button>
+      </span>
+      <TimeField />
+      <div className="field dur" title="Duration in seconds">
+        <span className="scrub off">/</span>
+        <CommitInput
+          label="Duration"
+          value={`${+anim.duration.toFixed(3)}s`}
+          onCommit={(raw) => {
+            const v = parseTimecode(raw, fps);
+            if (v !== null && v > 0) run("anim.update", { duration: v });
+          }}
+        />
+      </div>
+      <Dropdown items={() => [...new Set([12, 24, 25, 30, 50, 60, 120, fps])].sort((a, b) => a - b).map((f) => ({ label: `${f} FPS`, checked: f === fps, onSelect: () => run("doc.setProps", { fps: f }) }))} {...tip("Frame rate")}>
+        {fps} FPS <Icon name="chevron" size={11} />
+      </Dropdown>
+      <span className="loop">
+        <Switch on={anim.loop !== "none"} label="Loop" onChange={(on) => run("anim.update", { loop: on ? "loop" : "none" })} />
+        {anim.loop === "none" ? (
+          <span>Loop</span>
+        ) : (
+          <Dropdown items={() => [{ label: "Loop", checked: anim.loop === "loop", onSelect: () => run("anim.update", { loop: "loop" }) }, { label: "Ping-pong", checked: anim.loop === "pingpong", onSelect: () => run("anim.update", { loop: "pingpong" }) }]}>
+            {anim.loop === "loop" ? "Loop" : "Ping-pong"} <Icon name="chevron" size={11} />
+          </Dropdown>
+        )}
+      </span>
+      <span className="grow" />
+      {renaming ? (
+        <div className="field">
+          <input
+            autoFocus
+            aria-label="Animation name"
+            defaultValue={anim.name}
+            onFocus={(e) => e.target.select()}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Escape") e.currentTarget.value = anim.name;
+              if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+            }}
+            onBlur={(e) => {
+              const name = e.target.value.trim();
+              if (name && name !== anim.name) run("anim.update", { name });
+              setRenaming(false);
+            }}
+          />
+        </div>
+      ) : (
+        <Dropdown align="end" items={() => animationMenu(() => setRenaming(true))} {...tip("Animations")}>
+          <Icon name="film" size={14} /> <span className="ellipsis">{anim.name}</span> <Icon name="chevron" size={11} />
+        </Dropdown>
+      )}
+      <input className="tzoom" type="range" min={0} max={1} step={0.01} value={Math.log(zoom) / Math.log(MAX_ZOOM)} onKeyDown={(e) => e.stopPropagation()} onChange={(e) => onZoom(MAX_ZOOM ** Number(e.target.value))} {...tip("Timeline zoom", "Mod+Wheel")} />
+    </div>
+  );
+}
+
+/** Moves on every playback frame; everything else in the timeline stays still. */
+function Playhead({ tx, cap, scroller, names }: { tx: (t: number) => number; cap?: boolean; scroller?: React.RefObject<HTMLDivElement | null>; names?: number }) {
+  useStore();
+  const x = tx(editor.state.time);
+  const { playing } = getUi();
+  useEffect(() => {
+    const el = scroller?.current;
+    if (!el || !playing) return;
+    const view = el.clientWidth - names!;
+    if (x < el.scrollLeft || x > el.scrollLeft + view - PAD) el.scrollLeft = Math.max(0, x - PAD);
+  });
+  return cap ? (
+    <span className="cap" style={{ transform: `translateX(${x}px)` }}>
+      <b>{editor.state.time.toFixed(2)}s</b>
+    </span>
+  ) : (
+    <span className="playhead" style={{ transform: `translateX(${names! + x}px)` }} />
+  );
+}
+
+export const Timeline = memo(function Timeline() {
+  useStructure();
+  const doc = editor.doc;
+  const anim = activeAnim();
+  const scroller = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(800);
+  const [zoom, setZoomState] = useState(1);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  useEffect(() => {
+    const ro = new ResizeObserver(([e]) => setWidth(e!.contentRect.width));
+    ro.observe(scroller.current!);
+    return () => ro.disconnect();
+  }, []);
+
+  const names = width < 700 ? 200 : 300;
+  const laneW = Math.max(120, (width - names) * zoom);
+  const dur = anim?.duration ?? 1;
+  const scale = (laneW - PAD * 2) / dur;
+  const tx = (t: number) => PAD + t * scale;
+  const xt = (x: number) => (x - PAD) / scale;
+  const snap = (t: number) => Math.max(0, Math.min(dur, Math.round(t * doc.fps) / doc.fps));
+  const rows = buildRows(doc, anim, editor.state.selection, expanded);
+  const selected = getUi().selectedKeys;
+  const colorOf = useMemo(() => {
+    const seen = new Map<string, number>();
+    for (const r of rows) if (!seen.has(r.nodeId)) seen.set(r.nodeId, seen.size);
+    return (id: string) => (seen.get(id)! % 2 ? "var(--accent-2)" : "var(--accent)");
+  }, [rows.map((r) => r.nodeId).join()]);
+
+  /** Zoom around a lane position so what is under the pointer stays there. */
+  const pending = useRef<number | null>(null);
+  const setZoom = (z: number, at?: number) => {
+    const el = scroller.current!;
+    const next = Math.min(MAX_ZOOM, Math.max(1, z));
+    const viewX = at ?? Math.min(el.clientWidth - names, Math.max(0, tx(editor.state.time) - el.scrollLeft));
+    const t = xt(el.scrollLeft + viewX);
+    const nextScale = (Math.max(120, (width - names) * next) - PAD * 2) / dur;
+    pending.current = PAD + t * nextScale - viewX;
+    setZoomState(next);
+  };
+  useEffect(() => {
+    if (pending.current !== null) scroller.current!.scrollLeft = pending.current;
+    pending.current = null;
+  }, [zoom]);
+  const wheel = useRef<(e: WheelEvent) => void>(() => {});
+  wheel.current = (e) => {
+    if (!(e.ctrlKey || e.metaKey) || !anim) return;
+    e.preventDefault();
+    setZoom(zoom * Math.exp(-e.deltaY * 0.01), Math.max(0, e.clientX - scroller.current!.getBoundingClientRect().left - names));
+  };
+  useEffect(() => {
+    const el = scroller.current!;
+    const on = (e: WheelEvent) => wheel.current(e);
+    el.addEventListener("wheel", on, { passive: false });
+    return () => el.removeEventListener("wheel", on);
+  }, []);
+
+  const laneX = (clientX: number) => clientX - scroller.current!.getBoundingClientRect().left + scroller.current!.scrollLeft - names;
+  const track = (move: (e: PointerEvent) => void, done?: () => void) => {
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      done?.();
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
+
+  const scrub = (e: React.PointerEvent) => {
+    if (!anim || e.button !== 0) return;
+    setUi({ playing: false, ...(e.shiftKey ? {} : { selectedKeys: [] }) });
+    if (e.shiftKey) return marquee(e);
+    setTime(snap(xt(laneX(e.clientX))));
+    track((ev) => setTime(snap(xt(laneX(ev.clientX)))));
+  };
+
+  /** Shift+drag over the lanes selects the keys inside. */
+  const marquee = (e: React.PointerEvent) => {
+    const el = scroller.current!;
+    const yOf = (cy: number) => cy - el.getBoundingClientRect().top + el.scrollTop - HEAD;
+    const x0 = laneX(e.clientX), y0 = yOf(e.clientY);
+    const base = liveKeys();
+    track(
+      (ev) => {
+        const x1 = laneX(ev.clientX), y1 = yOf(ev.clientY);
+        const [l, r, t, b] = [Math.min(x0, x1), Math.max(x0, x1), Math.min(y0, y1), Math.max(y0, y1)];
+        setBox({ x: l, y: t, w: r - l, h: b - t });
+        const hit = rows.flatMap((row, i) => (i * ROW + ROW / 2 >= t && i * ROW + ROW / 2 <= b ? row.times.filter((k) => tx(k) >= l && tx(k) <= r).flatMap((k) => refsAt(row, k)) : []));
+        setUi({ selectedKeys: [...base, ...hit.filter((k, i) => !base.some((x) => sameKey(x, k)) && hit.findIndex((x) => sameKey(x, k)) === i)] });
+      },
+      () => setBox(null),
+    );
+  };
+
+  const grabKey = (e: React.PointerEvent, row: Row, time: number) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    const refs = refsAt(row, time);
+    const cur = liveKeys();
+    const inSel = refs.every((k) => cur.some((x) => sameKey(x, k)));
+    if (e.shiftKey) {
+      const rest = cur.filter((x) => !refs.some((k) => sameKey(x, k)));
+      return setUi({ selectedKeys: inSel ? rest : [...rest, ...refs] });
+    }
+    const keys = inSel ? [...cur.filter((x) => !refs.some((k) => sameKey(x, k))), ...refs] : refs;
+    if (editor.state.selection.length !== 1 || editor.state.selection[0] !== row.nodeId) run("select.set", { ids: [row.nodeId] });
+    setUi({ playing: false, selectedKeys: keys });
+    setTime(time);
+    const x0 = laneX(e.clientX);
+    const history = `kmove-${Date.now()}`;
+    let now = keys, at = time;
+    track((ev) => {
+      if (Math.abs(laneX(ev.clientX) - x0) < 3 && at === time) return;
+      const target = snap(time + (laneX(ev.clientX) - x0) / scale);
+      const a = activeAnim();
+      const steps = a && Math.abs(target - at) > 1e-6 ? moveKeys(a, now, target - at) : null;
+      if (!steps) return;
+      for (const s of steps) run("keyframe.move", { nodeId: s.from.nodeId, prop: s.from.prop, time: s.from.time, to: s.to }, history);
+      now = now.map((k) => ({ ...k, time: steps.find((s) => s.from === k)!.to }));
+      at = target;
+      setUi({ selectedKeys: now });
+      setTime(target);
+    });
+  };
+
+  const keyMenu = (e: React.MouseEvent, row: Row, time: number) => {
+    const refs = refsAt(row, time);
+    if (!refs.every((k) => liveKeys().some((x) => sameKey(x, k)))) setUi({ selectedKeys: refs });
+    const ease = findKey(refs[0])?.ease;
+    openMenu(e, [
+      { heading: "Easing to the next key" },
+      ...EASE_NAMES.map((n) => ({ label: easeLabel(n), checked: ease === n, onSelect: () => setEase(n) })),
+      "-",
+      { label: "Delete keyframe", icon: "trash", keys: "Del", danger: true, onSelect: deleteSelectedKeys },
+    ]);
+  };
+
+  const [major, minor] = rulerSteps(scale, doc.fps);
+  const ticks = useMemo(() => {
+    const out: { t: number; major: boolean }[] = [];
+    if (dur / minor > 4000) return out;
+    for (let i = 0; i * minor <= dur + 1e-6; i++) if (Math.abs((i * minor) / major - Math.round((i * minor) / major)) > 1e-3) out.push({ t: i * minor, major: false });
+    for (let i = 0; i * major <= dur + 1e-6; i++) out.push({ t: i * major, major: true });
+    return out;
+  }, [dur, major, minor]);
+
   return (
-    <div className="ease-pop" onPointerDown={(e) => e.stopPropagation()}>
-      <div className="h">
-        Easing
-        <button onClick={onClose} title="Close">
-          <Icon name="x" size={14} />
-        </button>
+    <section className="time-panel" aria-label="Timeline">
+      <Controls zoom={zoom} onZoom={setZoom} />
+      <div className="tl" ref={scroller}>
+        {!anim ? (
+          <div className="tl-empty">
+            <b>Bring it to life</b>
+            <span>Press <kbd>Tab</kbd> for Animate mode, move the playhead, then change anything.</span>
+          </div>
+        ) : (
+          <div className="tl-inner" style={{ width: names + laneW, "--names": `${names}px` } as React.CSSProperties}>
+            <div className="tl-head">
+              <div className="tl-name">
+                <span className="c1">Track</span>
+                <span className="c2">Property</span>
+              </div>
+              <div className="ruler" style={{ width: laneW }} onPointerDown={scrub}>
+                {ticks.map((k) => (
+                  <span key={`${k.t}${k.major}`} className={k.major ? "major" : ""} style={{ left: tx(k.t) }}>
+                    {k.major && `${+k.t.toFixed(2)}s`}
+                  </span>
+                ))}
+                <Playhead tx={tx} cap />
+              </div>
+            </div>
+            <Playhead tx={tx} scroller={scroller} names={names} />
+            {rows.length === 0 && <p className="hint pad">Select a layer and press <kbd>K</kbd>, or edit it in Animate mode, to add keyframes.</p>}
+            {rows.map((r) => (
+              <TrackRow
+                key={r.key}
+                row={r}
+                color={colorOf(r.nodeId)}
+                laneW={laneW}
+                tx={tx}
+                selected={selected}
+                active={editor.state.selection.includes(r.nodeId)}
+                onToggle={() => setExpanded({ ...expanded, [r.key]: !r.open })}
+                onScrub={scrub}
+                onKey={grabKey}
+                onKeyMenu={keyMenu}
+              />
+            ))}
+            {box && <span className="tl-box" style={{ left: names + box.x, top: HEAD + box.y, width: box.w, height: box.h }} />}
+          </div>
+        )}
       </div>
-      <div style={{ color: "var(--muted)", marginBottom: 8, fontSize: 11.5 }}>{label}</div>
-      <div className="chips">
-        {EASE_NAMES.map((n) => (
-          <button key={n} className={`chip ${ease === n ? "on" : ""}`} onClick={() => onEase(n)}>
-            {n}
+    </section>
+  );
+});
+
+function trackMenu(row: Row): MenuItem[] {
+  const id = row.nodeId;
+  const node = editor.doc.nodes[id];
+  const has = new Set(activeAnim()?.tracks.filter((t) => t.nodeId === id).map((t) => t.prop));
+  const time = +editor.state.time.toFixed(4);
+  const key = (props: string[]) => editor.batch(props.map((prop) => ({ command: "keyframe.set", params: { nodeId: id, prop, time, value: currentValue(id, prop) } })));
+  const free = ANIMATABLE_PROPS.filter((p) => !has.has(p) && getProp(node, p) !== undefined && !(p === "points" && node?.type !== "path"));
+  return [
+    ...(row.props.length
+      ? ([
+          { label: "Key at the playhead", icon: "plus", onSelect: () => key(row.props) },
+          { label: `Remove ${row.label.toLowerCase()} track`, icon: "trash", danger: true, onSelect: () => editor.batch(row.props.map((prop) => ({ command: "track.delete", params: { nodeId: id, prop } }))) },
+        ] as MenuItem[])
+      : []),
+    { heading: "Add property" },
+    ...free.map((p) => ({ label: propName(p), onSelect: () => key([p]) })),
+  ];
+}
+
+function TrackRow({ row, color, laneW, tx, selected, active, onToggle, onScrub, onKey, onKeyMenu }: {
+  row: Row;
+  color: string;
+  laneW: number;
+  tx: (t: number) => number;
+  selected: SelectedKey[];
+  active: boolean;
+  onToggle: () => void;
+  onScrub: (e: React.PointerEvent) => void;
+  onKey: (e: React.PointerEvent, row: Row, t: number) => void;
+  onKeyMenu: (e: React.MouseEvent, row: Row, t: number) => void;
+}) {
+  const node = editor.doc.nodes[row.nodeId];
+  const easeAt = (t: number) => findKey(refsAt(row, t)[0])?.ease;
+  return (
+    <div className={`track ${active ? "sel" : ""} ${row.child ? "child" : ""}`} style={{ "--k": color } as React.CSSProperties}>
+      <div className="tl-name" onClick={() => run("select.set", { ids: [row.nodeId] })}>
+        <span className="c1">
+          {row.expandable ? (
+            <button type="button" className="twisty" aria-expanded={row.open} aria-label={row.open ? "Collapse" : "Expand"} onClick={(e) => (e.stopPropagation(), onToggle())}>
+              <Icon name="chevron" size={12} rotate={row.open ? 0 : -90} />
+            </button>
+          ) : (
+            <span className="twisty" />
+          )}
+          {!row.child && <Thumb id={row.nodeId} size={20} />}
+          {!row.child && <span className="ellipsis">{node?.name}</span>}
+        </span>
+        <span className="c2">
+          <span className="ellipsis">{row.label || "No keyframes"}</span>
+          {row.props.length > 0 && <RowKey row={row} />}
+          <button type="button" className="ib small" {...tip("Track options")} onClick={(e) => (e.stopPropagation(), openDropdown(e.currentTarget, trackMenu(row), "end"))}>
+            <Icon name="chevron" size={11} />
           </button>
-        ))}
+        </span>
       </div>
-      {cubic && (
-        <svg className="curve" ref={svg} viewBox={`0 0 ${W} ${H}`}>
-          <rect x={px(0)} y={py(1)} width={W - M * 2} height={H - M * 2} fill="none" stroke="#e2e2df" strokeDasharray="3 3" />
-          <line x1={px(0)} y1={py(0)} x2={px(cubic[0])} y2={py(cubic[1])} stroke="#ff3b2e" strokeWidth="1" />
-          <line x1={px(1)} y1={py(1)} x2={px(cubic[2])} y2={py(cubic[3])} stroke="#ff3b2e" strokeWidth="1" />
-          <path d={`M${px(0)} ${py(0)} C${px(cubic[0])} ${py(cubic[1])} ${px(cubic[2])} ${py(cubic[3])} ${px(1)} ${py(1)}`} fill="none" stroke="#0a0a0b" strokeWidth="2" />
-          <circle cx={px(cubic[0])} cy={py(cubic[1])} r="6" fill="#fff" stroke="#ff3b2e" strokeWidth="2" onPointerDown={drag(0)} style={{ cursor: "grab" }} />
-          <circle cx={px(cubic[2])} cy={py(cubic[3])} r="6" fill="#fff" stroke="#ff3b2e" strokeWidth="2" onPointerDown={drag(1)} style={{ cursor: "grab" }} />
-        </svg>
-      )}
-      {cubic && <div style={{ marginTop: 8, color: "var(--muted)", fontFamily: "ui-monospace, monospace", fontSize: 11 }}>cubic-bezier({cubic.join(", ")})</div>}
-      <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 10 }}>
-        <button className="pill ghost" onClick={onDelete}>
-          <Icon name="trash" /> Delete key
-        </button>
+      <div className="lane" style={{ width: laneW }} onPointerDown={onScrub}>
+        {row.times.slice(0, -1).map((t, i) => (
+          <span key={`s${t}`} className={`seg ${easeAt(t) === "hold" ? "hold" : ""}`} style={{ left: tx(t), width: tx(row.times[i + 1]!) - tx(t) }} />
+        ))}
+        {row.times.map((t) => {
+          const refs = refsAt(row, t);
+          const on = refs.length > 0 && refs.every((k) => selected.some((s) => sameKey(s, k)));
+          return (
+            <button
+              key={t}
+              type="button"
+              className={`key ${on ? "on" : ""} ${refs.length < row.props.length ? "part" : ""}`}
+              style={{ left: tx(t) }}
+              aria-label={`${node?.name} ${row.label} at ${t.toFixed(2)}s, ${easeLabel(easeAt(t) ?? "linear")}`}
+              title={`${t.toFixed(2)}s, ${easeLabel(easeAt(t) ?? "linear")}`}
+              onPointerDown={(e) => onKey(e, row, t)}
+              onContextMenu={(e) => onKeyMenu(e, row, t)}
+            />
+          );
+        })}
       </div>
     </div>
+  );
+}
+
+/** Keyframe toggle for a track. Re-renders only when the playhead lands on or leaves a key. */
+function RowKey({ row }: { row: Row }) {
+  const here = useValue(() => row.times.some((t) => Math.abs(t - editor.state.time) < 1e-3));
+  return (
+    <IconButton
+      icon="keyframe"
+      size={11}
+      className={`small rowkey ${here ? "here" : ""}`}
+      label={here ? "Remove keyframe" : "Add keyframe at the playhead"}
+      onClick={(e) => {
+        e.stopPropagation();
+        const time = here ? row.times.find((t) => Math.abs(t - editor.state.time) < 1e-3)! : +editor.state.time.toFixed(4);
+        if (here) editor.batch(refsAt(row, time).map((k) => ({ command: "keyframe.delete", params: { ...k } })));
+        else editor.batch(row.props.map((prop) => ({ command: "keyframe.set", params: { nodeId: row.nodeId, prop, time, value: currentValue(row.nodeId, prop) } })));
+      }}
+    />
   );
 }

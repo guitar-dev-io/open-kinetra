@@ -1,4 +1,4 @@
-import { nodeBounds, type AnimaDocument, type Bounds } from "@raveanima/core";
+import { nodeBounds, type AnimaDocument, type Bounds } from "@kinetra/core";
 
 export interface Guide {
   axis: "x" | "y";

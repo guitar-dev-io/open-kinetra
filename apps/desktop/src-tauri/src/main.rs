@@ -1,7 +1,7 @@
-// RaveAnima desktop shell. The editor itself runs in the webview (TypeScript core); Rust provides
+// Kinetra desktop shell. The editor itself runs in the webview (TypeScript core); Rust provides
 // files, video encoding through ffmpeg, and the local bridge that lets AI agents drive the window.
 //
-// Developed by Dias Zhumagaliyev: https://dias.now. MIT License.
+// Based on RaveAnima by Dias Zhumagaliyev: https://dias.now. MIT License.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::collections::HashMap;
@@ -136,8 +136,10 @@ fn bridge_info(bridge: State<Arc<Bridge>>) -> Result<Value, String> {
     }
 }
 
+/// `~/.config/anima/bridge.token` on every OS: the CLI and MCP server read this exact path, while
+/// `dirs::config_dir()` points elsewhere on macOS and Windows and left `mcp --live` without a token.
 fn token_path() -> std::path::PathBuf {
-    dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("anima").join("bridge.token")
+    dirs::home_dir().unwrap_or_else(std::env::temp_dir).join(".config").join("anima").join("bridge.token")
 }
 
 fn write_token(token: &str) -> Result<(), String> {
@@ -196,14 +198,14 @@ fn handle(mut req: tiny_http::Request, app: AppHandle, bridge: Arc<Bridge>, toke
         Ok(reply) => respond(req, 200, reply),
         Err(_) => {
             bridge.pending.lock().unwrap().remove(&id);
-            respond(req, 504, json!({ "ok": false, "error": "the RaveAnima window did not answer in time" }).to_string())
+            respond(req, 504, json!({ "ok": false, "error": "the Kinetra window did not answer in time" }).to_string())
         }
     }
 }
 
 fn start_bridge(app: AppHandle, bridge: Arc<Bridge>) -> Result<u16, String> {
     let server = tiny_http::Server::http(("127.0.0.1", BRIDGE_PORT))
-        .map_err(|e| format!("port {BRIDGE_PORT} is busy ({e}); is another RaveAnima window open?"))?;
+        .map_err(|e| format!("port {BRIDGE_PORT} is busy ({e}); is another Kinetra window open?"))?;
     let mut bytes = [0u8; 24];
     rand::thread_rng().fill_bytes(&mut bytes);
     let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
@@ -221,7 +223,7 @@ fn start_bridge(app: AppHandle, bridge: Arc<Bridge>) -> Result<u16, String> {
 
 fn main() {
     if std::env::args().any(|a| a == "--version" || a == "-V") {
-        println!("RaveAnima {}\nDeveloped by Dias Zhumagaliyev: https://dias.now · hello@dias.now", env!("CARGO_PKG_VERSION"));
+        println!("Kinetra {}\nBased on RaveAnima by Dias Zhumagaliyev: https://dias.now · hello@dias.now", env!("CARGO_PKG_VERSION"));
         return;
     }
     let bridge = Arc::new(Bridge::default());
@@ -233,12 +235,12 @@ fn main() {
             match start_bridge(app.handle().clone(), bridge.clone()) {
                 Ok(port) => *bridge.port.lock().unwrap() = Some(port),
                 Err(e) => {
-                    eprintln!("raveanima bridge: {e}");
+                    eprintln!("kinetra bridge: {e}");
                     *bridge.error.lock().unwrap() = Some(e);
                 }
             }
             if let Some(w) = app.get_webview_window("main") {
-                let _ = w.set_title("RaveAnima");
+                let _ = w.set_title("Kinetra");
             }
             Ok(())
         })
@@ -253,5 +255,5 @@ fn main() {
             bridge_info
         ])
         .run(tauri::generate_context!())
-        .expect("error while running RaveAnima");
+        .expect("error while running Kinetra");
 }

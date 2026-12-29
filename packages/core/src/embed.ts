@@ -15,7 +15,7 @@ export function embedHtml(doc: AnimaDocument, playerJs: string, opts: { stateMac
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(opts.title ?? doc.name)}</title>
-<meta name="generator" content="RaveAnima, developed by Dias Zhumagaliyev: https://dias.now">
+<meta name="generator" content="Kinetra, based on RaveAnima by Dias Zhumagaliyev: https://dias.now">
 <style>html,body{margin:0;height:100%;background:${doc.background}}body{display:grid;place-items:center}anima-player{width:min(100vw,calc(100vh * ${doc.width} / ${doc.height}));}</style>
 </head>
 <body>

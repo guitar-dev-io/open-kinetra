@@ -1,5 +1,5 @@
 {
-  "name": "@raveanima/core",
+  "name": "@kinetra/core",
   "version": "0.2.0",
   "private": true,
   "type": "module",
@@ -12,10 +12,10 @@
   },
   "license": "MIT",
   "author": "Dias Zhumagaliyev <hello@dias.now> (https://dias.now)",
-  "homepage": "https://github.com/vibecoderkz/raveanima",
+  "homepage": "https://github.com/guitar-dev-io/open-kinetra",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/vibecoderkz/raveanima.git",
+    "url": "git+https://github.com/guitar-dev-io/open-kinetra.git",
     "directory": "packages/core"
   }
 }

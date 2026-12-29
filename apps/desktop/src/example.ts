@@ -2,7 +2,7 @@ import { editor, setUi } from "./store";
 
 /** A small scene that shows off shapes, gradients, path morphing and easing. */
 export function loadExample() {
-  editor.execute("doc.new", { name: "Hello RaveAnima", width: 1080, height: 1080, background: "#f6f6f4" });
+  editor.execute("doc.new", { name: "Hello Kinetra", width: 1080, height: 1080, background: "#f6f6f4" });
   editor.batch([
     { command: "node.add", params: { type: "rect", props: { name: "Card", width: 640, height: 400, cornerRadius: 44, fill: "#ffffff", stroke: { paint: "#ececec", width: 2 }, transform: { x: 540, y: 500 } } } },
     { command: "node.add", params: { type: "ellipse", props: { name: "Ball", width: 140, height: 140, fill: { type: "radial", center: { x: -24, y: -24 }, radius: 96, stops: [{ offset: 0, color: "#ff7a70" }, { offset: 1, color: "#ff3b2e" }] }, transform: { x: 320, y: 500 } } } },
@@ -27,5 +27,5 @@ export function loadExample() {
   ]);
   editor.execute("select.set", { ids: [] });
   editor.dirty = false;
-  setUi({ mode: "animate", playing: true, filePath: null, selectedKey: null });
+  setUi({ mode: "animate", playing: true, filePath: null, selectedKeys: [], savedAt: null });
 }

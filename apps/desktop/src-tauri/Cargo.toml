@@ -1,12 +1,12 @@
 [package]
 name = "anima"
 version = "0.2.0"
-description = "RaveAnima: 2D vector design and animation for humans and AI agents"
+description = "Kinetra: 2D vector design and animation for humans and AI agents"
 authors = ["Dias Zhumagaliyev <hello@dias.now>"]
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/vibecoderkz/raveanima"
-homepage = "https://dias.now"
+repository = "https://github.com/guitar-dev-io/open-kinetra"
+homepage = "https://github.com/guitar-dev-io/open-kinetra"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

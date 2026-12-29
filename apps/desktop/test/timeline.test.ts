@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+import { createEditor, type Animation } from "@kinetra/core";
+import { buildRows, moveKeys, parseTimecode, rulerSteps, timecode } from "../src/timeline";
+
+function scene() {
+  const ed = createEditor();
+  ed.execute("node.add", { type: "rect" });
+  ed.execute("node.add", { type: "ellipse" });
+  ed.execute("anim.new", { duration: 2 });
+  const key = (nodeId: string, prop: string, time: number) => ed.execute("keyframe.set", { nodeId, prop, time });
+  key("n1", "transform.x", 0);
+  key("n1", "transform.x", 1);
+  key("n1", "transform.y", 1);
+  key("n1", "opacity", 0.5);
+  return ed;
+}
+const anim = (ed: ReturnType<typeof scene>): Animation => ed.doc.animations[0]!;
+
+describe("timeline rows", () => {
+  it("folds X and Y into one Position row and expands on demand", () => {
+    const ed = scene();
+    const rows = buildRows(ed.doc, anim(ed), [], {});
+    expect(rows.map((r) => r.label)).toEqual(["Position", "Opacity"]);
+    expect(rows[0]).toMatchObject({ props: ["transform.x", "transform.y"], times: [0, 1], expandable: true });
+    const open = buildRows(ed.doc, anim(ed), [], { [rows[0]!.key]: true });
+    expect(open.map((r) => r.label)).toEqual(["Position", "Position X", "Position Y", "Opacity"]);
+  });
+  it("shows a selected layer that has no keys yet", () => {
+    const ed = scene();
+    expect(buildRows(ed.doc, anim(ed), ["n2"], {})[0]).toMatchObject({ nodeId: "n2", props: [] });
+  });
+});
+
+describe("moving keys", () => {
+  const x = (time: number) => ({ nodeId: "n1", prop: "transform.x", time });
+  it("moves the leading key first so a group never overwrites itself", () => {
+    const ed = scene();
+    const steps = moveKeys(anim(ed), [x(0), x(1)], 1)!;
+    expect(steps.map((s) => s.from.time)).toEqual([1, 0]);
+    for (const s of steps) ed.execute("keyframe.move", { nodeId: s.from.nodeId, prop: s.from.prop, time: s.from.time, to: s.to }, { historyKey: "k" });
+    expect(anim(ed).tracks[0]!.keys.map((k) => k.time)).toEqual([1, 2]);
+    ed.undo();
+    expect(anim(ed).tracks[0]!.keys.map((k) => k.time)).toEqual([0, 1]);
+  });
+  it("refuses to land on an unselected key or leave the animation", () => {
+    const ed = scene();
+    expect(moveKeys(anim(ed), [x(0)], 1)).toBeNull();
+    expect(moveKeys(anim(ed), [x(0)], -0.1)).toBeNull();
+    expect(moveKeys(anim(ed), [x(1)], 1.5)).toBeNull();
+  });
+});
+
+describe("time", () => {
+  it("formats and parses timecode", () => {
+    expect(timecode(1.2)).toBe("00:01.20");
+    expect(timecode(59.999)).toBe("01:00.00");
+    expect(parseTimecode("1:02.5", 60)).toBe(62.5);
+    expect(parseTimecode(".5s", 60)).toBe(0.5);
+    expect(parseTimecode("90f", 60)).toBe(1.5);
+    expect(parseTimecode("soon", 60)).toBeNull();
+  });
+  it("keeps ruler labels apart and shows frames when zoomed in", () => {
+    for (const px of [2, 20, 100, 500, 4000]) expect(rulerSteps(px, 60)[0] * px).toBeGreaterThanOrEqual(64);
+    expect(rulerSteps(600, 60)[1]).toBeCloseTo(1 / 60);
+  });
+});

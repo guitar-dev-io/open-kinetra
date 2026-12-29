@@ -378,5 +378,5 @@ export function exportLottie(doc: AnimaDocument, animId?: string | null, warning
     st: 0,
     bm: 0,
   });
-  return { v: "5.7.4", fr: doc.fps, ip: 0, op: frames, w: doc.width, h: doc.height, nm: anim ? `${doc.name} - ${anim.name}` : doc.name, ddd: 0, assets, layers, meta: { g: "RaveAnima" } };
+  return { v: "5.7.4", fr: doc.fps, ip: 0, op: frames, w: doc.width, h: doc.height, nm: anim ? `${doc.name} - ${anim.name}` : doc.name, ddd: 0, assets, layers, meta: { g: "Kinetra" } };
 }

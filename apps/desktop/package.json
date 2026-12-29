@@ -1,5 +1,5 @@
 {
-  "name": "@raveanima/desktop",
+  "name": "@kinetra/desktop",
   "version": "0.2.0",
   "private": true,
   "type": "module",
@@ -9,7 +9,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@raveanima/core": "*",
+    "@kinetra/core": "*",
     "@tauri-apps/api": "^2.8.0",
     "@tauri-apps/plugin-dialog": "^2.4.0",
     "react": "^19.1.0",
@@ -24,10 +24,10 @@
   },
   "license": "MIT",
   "author": "Dias Zhumagaliyev <hello@dias.now> (https://dias.now)",
-  "homepage": "https://github.com/vibecoderkz/raveanima",
+  "homepage": "https://github.com/guitar-dev-io/open-kinetra",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/vibecoderkz/raveanima.git",
+    "url": "git+https://github.com/guitar-dev-io/open-kinetra.git",
     "directory": "apps/desktop"
   }
 }

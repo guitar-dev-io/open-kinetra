@@ -1,5 +1,6 @@
-import { embedHtml, exportLottie, exportSvg, getAnimation, renderDocument, evaluate, type AnimaDocument, type Ctx2D } from "@raveanima/core";
+import { embedHtml, exportLottie, exportSvg, getAnimation, renderDocument, evaluate, type AnimaDocument, type Ctx2D } from "@kinetra/core";
 import playerJs from "../../../packages/player/dist/anima-player.iife.js?raw";
+import { serveAgent, setBridge, type BridgeParams } from "./agent";
 import { clearAutosave, editor, getUi, images, setUi, toast } from "./store";
 
 export const isDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -23,7 +24,7 @@ export async function openDocument() {
   if (editor.dirty && !confirm("Discard unsaved changes?")) return;
   if (isDesktop) {
     const { invoke, dialog } = await tauri();
-    const path = await dialog.open({ filters: [{ name: "RaveAnima", extensions: ["anima"] }] });
+    const path = await dialog.open({ filters: [{ name: "Kinetra", extensions: ["anima"] }] });
     if (typeof path !== "string") return;
     const text = await invoke<string>("read_text_file", { path });
     loadText(text, path);
@@ -43,7 +44,7 @@ function loadText(text: string, path: string) {
   try {
     const doc = JSON.parse(text) as AnimaDocument;
     editor.execute("doc.load", { document: doc });
-    setUi({ filePath: path, selectedKey: null });
+    setUi({ filePath: path, selectedKeys: [], savedAt: null });
     toast(`Opened ${baseName(path)}`);
   } catch (e) {
     toast(`Could not open: ${(e as Error).message}`, true);
@@ -56,7 +57,7 @@ export async function saveDocument(saveAs = false) {
   if (isDesktop) {
     const { invoke, dialog } = await tauri();
     if (!path || saveAs || !path.endsWith(".anima")) {
-      const p = await dialog.save({ defaultPath: `${editor.doc.name}.anima`, filters: [{ name: "RaveAnima", extensions: ["anima"] }] });
+      const p = await dialog.save({ defaultPath: `${editor.doc.name}.anima`, filters: [{ name: "Kinetra", extensions: ["anima"] }] });
       if (!p) return;
       path = p;
     }
@@ -67,7 +68,7 @@ export async function saveDocument(saveAs = false) {
   }
   editor.dirty = false;
   clearAutosave();
-  setUi({ filePath: path });
+  setUi({ filePath: path, savedAt: Date.now() });
   toast(`Saved ${baseName(path)}`);
 }
 
@@ -75,7 +76,7 @@ export function newDocument() {
   if (editor.dirty && !confirm("Discard unsaved changes?")) return;
   editor.execute("doc.new", { name: "Untitled", width: 1080, height: 1080, background: "#ffffff" });
   clearAutosave();
-  setUi({ filePath: null, selectedKey: null, mode: "design" });
+  setUi({ filePath: null, selectedKeys: [], mode: "design", savedAt: null });
 }
 
 export type ExportKind = "lottie" | "html" | "svg" | "png" | "mp4" | "gif" | "webm";
@@ -152,33 +153,17 @@ async function exportVideo(doc: AnimaDocument, path: string, kind: ExportKind) {
  */
 export async function startBridge() {
   if (!isDesktop) return;
+  setBridge({ status: "starting" });
   const { invoke, listen } = await tauri();
-  let idle: ReturnType<typeof setTimeout> | undefined;
-  await listen<{ id: string; method: string; params: { command?: string; params?: unknown; steps?: { command: string; params?: unknown }[] } }>("bridge-request", async (ev) => {
+  await listen<{ id: string; method: string; params: BridgeParams | null }>("bridge-request", async (ev) => {
     const { id, method, params } = ev.payload;
-    let reply: { ok: boolean; result?: unknown; error?: string };
-    try {
-      const label = method === "batch" ? `batch x${params.steps?.length ?? 0}` : params.command ?? method;
-      setUi({ agent: { connected: true, busy: true, last: label } });
-      let result: unknown;
-      if (method === "execute") result = editor.execute(params.command!, params.params ?? {});
-      else if (method === "batch") result = editor.batch(params.steps ?? []);
-      else if (method === "ping") result = { app: "anima" };
-      else throw new Error(`Unknown bridge method "${method}"`);
-      reply = { ok: true, result: result ?? null };
-    } catch (e) {
-      reply = { ok: false, error: (e as Error).message };
-    }
-    await invoke("bridge_reply", { id, reply: JSON.stringify(reply) });
-    clearTimeout(idle);
-    idle = setTimeout(() => setUi({ agent: { ...getUi().agent, busy: false } }), 600);
+    await invoke("bridge_reply", { id, reply: JSON.stringify(serveAgent(method, params ?? {})) });
   });
   try {
     const info = await invoke<{ port: number }>("bridge_info");
-    setUi({ agent: { connected: true, busy: false, last: null } });
-    console.info(`RaveAnima bridge on 127.0.0.1:${info.port}`);
-  } catch {
-    setUi({ agent: { connected: false, busy: false, last: null } });
+    setBridge({ status: "listening", port: info.port, error: null });
+  } catch (e) {
+    setBridge({ status: "error", error: String(e) });
   }
 }
 

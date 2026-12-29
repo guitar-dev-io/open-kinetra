@@ -128,12 +128,12 @@ export const coreCommands: CommandDef[] = [
   defineCommand({
     id: "doc.load",
     title: "Load document",
-    description: "Replace the current document with a full RaveAnima JSON document (as returned by doc.json).",
+    description: "Replace the current document with a full Kinetra JSON document (as returned by doc.json).",
     params: z.object({ document: z.record(z.string(), z.unknown()) }),
     mutates: false,
     run: ({ editor }, p) => {
       const d = p.document as unknown as AnimaDocument;
-      if (d.format !== "anima" || d.version !== 1) throw new Error('Not a RaveAnima v1 document (expected format:"anima", version:1)');
+      if (d.format !== "anima" || d.version !== 1) throw new Error('Not a Kinetra v1 document (expected format:"anima", version:1)');
       editor.load(migrateDocument(clone(d)));
       return summary(editor.doc);
     },
@@ -160,7 +160,7 @@ export const coreCommands: CommandDef[] = [
   defineCommand({
     id: "doc.json",
     title: "Document JSON",
-    description: "The full document as RaveAnima JSON (what .anima files contain).",
+    description: "The full document as Kinetra JSON (what .anima files contain).",
     params: z.object({}),
     mutates: false,
     run: ({ doc }) => clone(doc),

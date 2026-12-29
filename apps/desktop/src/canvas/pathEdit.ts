@@ -1,7 +1,6 @@
-import { apply, invert, multiply, worldMatrix, type AnimaDocument, type Mat, type PathNode, type PathPoint } from "@raveanima/core";
+import { apply, invert, multiply, worldMatrix, type AnimaDocument, type Mat, type PathNode, type PathPoint } from "@kinetra/core";
+import { colors } from "./colors";
 import { screenMat, type View } from "./geometry";
-
-const ACCENT = "#ff3b2e";
 
 export type PathHit = { kind: "point"; index: number } | { kind: "in" | "out"; index: number } | { kind: "segment"; index: number; t: number } | null;
 
@@ -98,7 +97,7 @@ export function drawPathEditor(ctx: CanvasRenderingContext2D, doc: AnimaDocument
         ctx.beginPath();
         ctx.moveTo(c.x, c.y);
         ctx.lineTo(h.x, h.y);
-        ctx.strokeStyle = ACCENT;
+        ctx.strokeStyle = colors.accent;
         ctx.stroke();
         ctx.beginPath();
         ctx.arc(h.x, h.y, 3.5, 0, Math.PI * 2);
@@ -116,7 +115,7 @@ export function drawPathEditor(ctx: CanvasRenderingContext2D, doc: AnimaDocument
     const p = S(x, y);
     ctx.beginPath();
     ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
-    ctx.fillStyle = ACCENT;
+    ctx.fillStyle = colors.accent;
     ctx.fill();
   }
   node.points.forEach((p, i) => {
@@ -125,8 +124,8 @@ export function drawPathEditor(ctx: CanvasRenderingContext2D, doc: AnimaDocument
     const hot = hover?.kind === "point" && hover.index === i;
     ctx.beginPath();
     ctx.rect(c.x - 4.5, c.y - 4.5, 9, 9);
-    ctx.fillStyle = on ? ACCENT : "#fff";
-    ctx.strokeStyle = ACCENT;
+    ctx.fillStyle = on ? colors.accent : "#fff";
+    ctx.strokeStyle = colors.accent;
     ctx.lineWidth = hot ? 2 : 1.25;
     ctx.fill();
     ctx.stroke();

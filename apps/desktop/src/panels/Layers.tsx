@@ -1,34 +1,77 @@
-import { useState } from "react";
-import type { AnimaNode } from "@raveanima/core";
-import { editor, getUi, run, setTime, setUi, useStore } from "../store";
+import { memo, useEffect, useRef, useState } from "react";
+import type { AnimaNode } from "@kinetra/core";
+import { editor, getUi, run, setUi, useStructure } from "../store";
 import { loadExample } from "../example";
-import { Icon, NODE_ICON } from "../icons";
+import { Icon } from "../icons";
+import { IconButton, Tabs } from "../ui/controls";
+import { openMenu } from "../ui/Menu";
+import { Thumb } from "../ui/Thumb";
+import { setWorkspace, useWorkspace } from "../workspace";
+import { Assets } from "./Assets";
+import { layerMenu } from "./layerMenu";
 
 type Drop = { id: string; where: "above" | "below" | "in" } | null;
 
-export function Layers() {
-  useStore();
+export const LeftPanel = memo(function LeftPanel() {
+  const { leftTab } = useWorkspace();
+  return (
+    <aside className="panel left" aria-label="Layers and assets">
+      <Tabs value={leftTab} tabs={[["layers", "Layers"], ["assets", "Assets"]]} onChange={(leftTab) => setWorkspace({ leftTab })} />
+      {leftTab === "layers" ? <Layers /> : <Assets />}
+    </aside>
+  );
+});
+
+export function SearchBox({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
+  return (
+    <label className="search">
+      <Icon name="search" size={14} />
+      <input
+        value={value}
+        placeholder={label}
+        aria-label={label}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Escape") value ? onChange("") : e.currentTarget.blur();
+        }}
+      />
+      {value && <IconButton icon="x" size={12} label="Clear search" onClick={() => onChange("")} />}
+    </label>
+  );
+}
+
+function Layers() {
+  useStructure();
   const doc = editor.doc;
   const sel = editor.state.selection;
-  const [renaming, setRenaming] = useState<string | null>(null);
+  const { renaming, collapsed } = getUi();
   const [dragId, setDragId] = useState<string | null>(null);
   const [drop, setDrop] = useState<Drop>(null);
+  const [query, setQuery] = useState("");
+  const list = useRef<HTMLDivElement>(null);
 
+  // Searching shows matches with the groups that lead to them.
+  const q = query.trim().toLowerCase();
+  const matches = (n: AnimaNode): boolean => n.name.toLowerCase().includes(q) || (n.type === "group" && n.children.some((c) => doc.nodes[c] && matches(doc.nodes[c]!)));
+  // Groups start collapsed when large, so imported art and big scenes stay navigable.
+  const isCollapsed = (n: AnimaNode) => !q && n.type === "group" && (collapsed[n.id] ?? n.children.length > 8);
   const rows: { node: AnimaNode; depth: number }[] = [];
   // Top of the list = top of the stack, like every design tool.
-  const collapsed = getUi().collapsed;
   const visit = (ids: string[], depth: number) => {
     for (const id of [...ids].reverse()) {
       const n = doc.nodes[id];
-      if (!n) continue;
+      if (!n || (q && !matches(n))) continue;
       rows.push({ node: n, depth });
-      // Groups start collapsed when large, so imported art and big scenes stay navigable.
-      const isCollapsed = collapsed[id] ?? (n.type === "group" && n.children.length > 8);
-      if (n.type === "group" && !isCollapsed) visit(n.children, depth + 1);
+      if (n.type === "group" && !isCollapsed(n)) visit(n.children, depth + 1);
     }
   };
-  const toggle = (id: string, now: boolean) => setUi({ collapsed: { ...collapsed, [id]: !now } });
   visit(doc.root, 0);
+
+  const primary = sel[0];
+  useEffect(() => {
+    if (primary) list.current?.querySelector(`[data-id="${primary}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [primary]);
 
   const click = (e: React.MouseEvent, id: string) => {
     if (e.shiftKey || e.metaKey || e.ctrlKey) run("select.set", { ids: sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id] });
@@ -52,139 +95,139 @@ export function Layers() {
     else run("node.reorder", { id: dragId, to: index });
   };
 
-  const anims = doc.animations;
   return (
-    <aside className="panel left">
-      <div className="h">
-        Layers
-        <button title="Group selection (Ctrl+G)" disabled={!sel.length} onClick={() => sel.length && run("node.group", { ids: sel })}>
-          <Icon name="group" size={14} />
-        </button>
-      </div>
-      <div className="layers">
-        {rows.length === 0 && (
-          <div className="empty">
-            <b>Empty artboard</b>
-            Pick a shape tool (<span className="kbd">R</span> <span className="kbd">O</span> <span className="kbd">P</span>) and drag on the canvas, or let an agent draw through the bridge.
-            <div style={{ marginTop: 10 }}>
-              <button className="chip" onClick={loadExample}>Open the example</button>
+    <>
+      <SearchBox value={query} onChange={setQuery} label="Search layers" />
+      <div
+        className="layers"
+        ref={list}
+        role="tree"
+        aria-label="Layers"
+        onContextMenu={(e) => {
+          if (e.target !== e.currentTarget) return;
+          run("select.set", { ids: [] });
+          openMenu(e, layerMenu());
+        }}
+        onClick={(e) => e.target === e.currentTarget && run("select.set", { ids: [] })}
+      >
+        {rows.length === 0 &&
+          (q ? (
+            <p className="hint">No layer matches "{query.trim()}".</p>
+          ) : (
+            <div className="empty">
+              <b>Empty artboard</b>
+              Pick a shape tool (<kbd>R</kbd> <kbd>O</kbd> <kbd>P</kbd>) and drag on the canvas, or drop an SVG on it.
+              <button type="button" className="btn" onClick={loadExample}>
+                Open the example
+              </button>
             </div>
-          </div>
-        )}
-        {rows.map(({ node, depth }) => (
-          <div
-            key={node.id}
-            className={`layer ${sel.includes(node.id) ? "sel" : ""} ${node.visible ? "" : "hidden"} ${drop?.id === node.id ? `drop-${drop.where}` : ""}`}
-            style={{ paddingLeft: 2 + depth * 14 }}
-            draggable={renaming !== node.id}
-            onDragStart={(e) => {
-              setDragId(node.id);
-              e.dataTransfer.effectAllowed = "move";
-            }}
-            onDragOver={(e) => {
-              e.preventDefault();
-              const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-              const y = (e.clientY - r.top) / r.height;
-              setDrop({ id: node.id, where: node.type === "group" && y > 0.3 && y < 0.7 ? "in" : y < 0.5 ? "above" : "below" });
-            }}
-            onDragLeave={() => setDrop(null)}
-            onDrop={(e) => {
-              e.preventDefault();
-              commitDrop();
-              setDrop(null);
-              setDragId(null);
-            }}
-            onClick={(e) => click(e, node.id)}
-            onDoubleClick={() => setRenaming(node.id)}
-          >
-            {node.type === "group" ? (
-              <button
-                className="twisty"
+          ))}
+        {rows.map(({ node, depth }) => {
+          const folded = isCollapsed(node);
+          return (
+            <div
+              key={node.id}
+              data-id={node.id}
+              role="treeitem"
+              aria-selected={sel.includes(node.id)}
+              aria-expanded={node.type === "group" ? !folded : undefined}
+              aria-level={depth + 1}
+              className={`layer ${sel.includes(node.id) ? "sel" : ""} ${node.visible ? "" : "hidden"} ${drop?.id === node.id ? `drop-${drop.where}` : ""}`}
+              style={{ paddingLeft: 4 + depth * 14 }}
+              draggable={renaming !== node.id && !q}
+              onDragStart={(e) => {
+                setDragId(node.id);
+                e.dataTransfer.effectAllowed = "move";
+              }}
+              onDragEnd={() => {
+                setDragId(null);
+                setDrop(null);
+              }}
+              onDragOver={(e) => {
+                if (!dragId) return;
+                e.preventDefault();
+                const r = e.currentTarget.getBoundingClientRect();
+                const y = (e.clientY - r.top) / r.height;
+                const where = node.type === "group" && y > 0.3 && y < 0.7 ? "in" : y < 0.5 ? "above" : "below";
+                if (drop?.id !== node.id || drop.where !== where) setDrop({ id: node.id, where });
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                commitDrop();
+                setDrop(null);
+                setDragId(null);
+              }}
+              onClick={(e) => click(e, node.id)}
+              onDoubleClick={() => setUi({ renaming: node.id })}
+              onContextMenu={(e) => {
+                if (!sel.includes(node.id)) run("select.set", { ids: [node.id] });
+                openMenu(e, layerMenu());
+              }}
+            >
+              {node.type === "group" ? (
+                <button
+                  type="button"
+                  className="twisty"
+                  aria-label={folded ? "Expand group" : "Collapse group"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setUi({ collapsed: { ...collapsed, [node.id]: !folded } });
+                  }}
+                >
+                  <Icon name="chevron" size={12} rotate={folded ? -90 : 0} />
+                </button>
+              ) : (
+                <span className="twisty" />
+              )}
+              <Thumb id={node.id} />
+              {renaming === node.id ? (
+                <input
+                  className="lname"
+                  autoFocus
+                  defaultValue={node.name}
+                  aria-label="Layer name"
+                  onFocus={(e) => e.target.select()}
+                  onClick={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  onBlur={(e) => {
+                    if (getUi().renaming !== node.id) return; // cancelled with Escape
+                    const name = e.target.value.trim();
+                    if (name && name !== node.name) run("node.update", { id: node.id, props: { name } });
+                    setUi({ renaming: null });
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                    if (e.key === "Escape") setUi({ renaming: null });
+                    e.stopPropagation();
+                  }}
+                />
+              ) : (
+                <span className="lname">{node.name}</span>
+              )}
+              <IconButton
+                icon={node.visible ? "eye" : "eyeOff"}
+                size={14}
+                label={node.visible ? "Hide" : "Show"}
+                className={node.visible ? "quiet" : ""}
                 onClick={(e) => {
                   e.stopPropagation();
-                  toggle(node.id, collapsed[node.id] ?? node.children.length > 8);
-                }}
-                style={{ transform: (collapsed[node.id] ?? node.children.length > 8) ? "rotate(-90deg)" : undefined }}
-              >
-                <Icon name="chevron" size={12} />
-              </button>
-            ) : (
-              <span style={{ width: 14 }} />
-            )}
-            <span className="glyph">
-              <Icon name={NODE_ICON[node.type]!} size={14} />
-            </span>
-            {renaming === node.id ? (
-              <input
-                className="lname"
-                autoFocus
-                defaultValue={node.name}
-                onBlur={(e) => {
-                  if (e.target.value.trim() && e.target.value !== node.name) run("node.update", { id: node.id, props: { name: e.target.value.trim() } });
-                  setRenaming(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                  if (e.key === "Escape") setRenaming(null);
-                  e.stopPropagation();
+                  run("node.update", { id: node.id, props: { visible: !node.visible } });
                 }}
               />
-            ) : (
-              <span className="lname">{node.name}</span>
-            )}
-            <button
-              className={`eye ${node.locked ? "off" : ""}`}
-              title={node.locked ? "Unlock" : "Lock"}
-              onClick={(e) => {
-                e.stopPropagation();
-                run("node.update", { id: node.id, props: { locked: !node.locked } });
-              }}
-            >
-              <Icon name={node.locked ? "lock" : "unlock"} size={13} />
-            </button>
-            <button
-              className={`eye ${node.visible ? "" : "off"}`}
-              title={node.visible ? "Hide" : "Show"}
-              onClick={(e) => {
-                e.stopPropagation();
-                run("node.update", { id: node.id, props: { visible: !node.visible } });
-              }}
-            >
-              <Icon name={node.visible ? "eye" : "eyeOff"} size={14} />
-            </button>
-          </div>
-        ))}
+              <IconButton
+                icon={node.locked ? "lock" : "unlock"}
+                size={13}
+                label={node.locked ? "Unlock" : "Lock"}
+                className={node.locked ? "" : "quiet"}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  run("node.update", { id: node.id, props: { locked: !node.locked } });
+                }}
+              />
+            </div>
+          );
+        })}
       </div>
-      <div className="anims">
-        <div className="h">
-          Animations
-          <button
-            title="New animation"
-            onClick={() => {
-              run("anim.new", { name: `Animation ${anims.length + 1}`, duration: 2 });
-              setUi({ mode: "animate" });
-              setTime(0);
-            }}
-          >
-            <Icon name="plus" size={14} />
-          </button>
-        </div>
-        {anims.length === 0 && <div className="empty" style={{ marginTop: 0 }}>Switch to Animate to create your first timeline.</div>}
-        {anims.map((a) => (
-          <div
-            key={a.id}
-            className={`anim-row ${a.id === doc.activeAnimation ? "on" : ""}`}
-            onClick={() => {
-              if (a.id !== doc.activeAnimation) run("anim.select", { id: a.id });
-              setUi({ mode: "animate", selectedKey: null });
-              setTime(Math.min(editor.state.time, a.duration));
-            }}
-          >
-            <Icon name="film" size={14} /> {a.name}
-            <small>{a.duration.toFixed(1)}s</small>
-          </div>
-        ))}
-      </div>
-    </aside>
+    </>
   );
 }

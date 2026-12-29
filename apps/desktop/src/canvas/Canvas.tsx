@@ -1,21 +1,28 @@
 import { useEffect, useRef, useState } from "react";
-import { apply, clone, invert, multiply, nodeBounds, renderDocument, walkNodes, worldMatrix, type AnimaDocument, type AnimaNode, type Ctx2D, type PathPoint } from "@raveanima/core";
+import { apply, clone, invert, multiply, nodeBounds, renderDocument, walkNodes, worldMatrix, type AnimaDocument, type AnimaNode, type Ctx2D, type PathPoint } from "@kinetra/core";
 import { editor, editProp, editProps, getUi, images, refresh, run, setUi, smRuntime, useStore, viewDoc, type Tool } from "../store";
 import { importFile } from "../platform";
+import { ASSET_MIME, placeImage } from "../panels/Assets";
+import { layerMenu } from "../panels/layerMenu";
+import { openMenu } from "../ui/Menu";
+import { getWorkspace, onThemeChange, useWorkspace } from "../workspace";
+import { colors } from "./colors";
+import { fitView, isFitted, setStage, zoomBy } from "./viewport";
 import { anchorWorld, deltaToParent, hitNode, localBounds, screenMat, toScreen, toWorld, traceNode, type View } from "./geometry";
 import { dragPoint, drawPathEditor, hitPath, toLocal, type PathHit } from "./pathEdit";
 import { snapBox, snapTargets, type Guide, type SnapTargets } from "./snap";
-import type { Bounds, PathNode } from "@raveanima/core";
+import type { Bounds, PathNode } from "@kinetra/core";
 
-const ACCENT = "#ff3b2e";
 const HANDLES: [number, number][] = [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]];
+
+type ShapeTool = "rect" | "ellipse" | "polygon" | "star";
 
 type Drag =
   | { kind: "pan"; sx: number; sy: number; px: number; py: number }
   | { kind: "move"; wx: number; wy: number; nodes: { id: string; x: number; y: number }[]; key: string; moved: boolean; box0: Bounds | null; targets: SnapTargets }
   | { kind: "vertex"; hit: Exclude<PathHit, null | { kind: "segment" }>; key: string }
   | { kind: "marquee"; wx: number; wy: number; cx: number; cy: number; additive: boolean }
-  | { kind: "create"; type: Exclude<Tool, "select" | "pen" | "text">; wx: number; wy: number; cx: number; cy: number }
+  | { kind: "create"; type: ShapeTool; wx: number; wy: number; cx: number; cy: number }
   | { kind: "scale"; id: string; u: number; v: number; node0: AnimaNode; inv0: ReturnType<typeof invert>; a0: { x: number; y: number }; key: string }
   | { kind: "rotate"; id: string; cx: number; cy: number; a0: number; r0: number; key: string }
   | { kind: "penHandle"; index: number };
@@ -89,17 +96,38 @@ function handleAt(doc: AnimaDocument, sx: number, sy: number): { kind: "scale"; 
   return null;
 }
 
-function fitView(el: HTMLElement) {
-  const d = editor.doc;
-  const w = el.clientWidth;
-  const h = el.clientHeight;
-  if (!w || !h) return;
-  const zoom = Math.min((w - 120) / d.width, (h - 120) / d.height, 2);
-  setUi({ zoom, panX: (w - d.width * zoom) / 2, panY: (h - d.height * zoom) / 2 });
+/** Even document grid over the artboard, coarser as you zoom out so lines never crowd. View only, never exported. */
+function drawGrid(ctx: CanvasRenderingContext2D, doc: AnimaDocument, v: View) {
+  let step = 10;
+  while (step * v.zoom < 12) step *= step.toString()[0] === "2" ? 2.5 : 2;
+  const a = toScreen(v, 0, 0), b = toScreen(v, doc.width, doc.height);
+  ctx.save();
+  ctx.strokeStyle = colors.grid;
+  ctx.lineWidth = 1;
+  for (const major of [false, true]) {
+    ctx.globalAlpha = major ? 0.32 : 0.14;
+    ctx.beginPath();
+    for (let i = 1; i * step < doc.width; i++) {
+      if ((i % 5 === 0) !== major) continue;
+      const x = Math.round(a.x + i * step * v.zoom) + 0.5;
+      ctx.moveTo(x, a.y);
+      ctx.lineTo(x, b.y);
+    }
+    for (let i = 1; i * step < doc.height; i++) {
+      if ((i % 5 === 0) !== major) continue;
+      const y = Math.round(a.y + i * step * v.zoom) + 0.5;
+      ctx.moveTo(a.x, y);
+      ctx.lineTo(b.x, y);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
+/** The drawing surface: renders through the core renderer and turns pointer input into commands. No layout here. */
 export function Canvas() {
   useStore();
+  useWorkspace(); // redraw when the grid is toggled
   const wrap = useRef<HTMLDivElement>(null);
   const cv = useRef<HTMLCanvasElement>(null);
   const drag = useRef<Drag | null>(null);
@@ -132,9 +160,9 @@ export function Canvas() {
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const ab = { x: v.panX, y: v.panY, w: doc.width * v.zoom, h: doc.height * v.zoom };
-    ctx.shadowColor = "rgba(10,10,11,0.10)";
-    ctx.shadowBlur = 48;
-    ctx.shadowOffsetY = 18;
+    ctx.shadowColor = "rgba(10,10,15,0.28)";
+    ctx.shadowBlur = 32;
+    ctx.shadowOffsetY = 8;
     ctx.fillStyle = "#fff";
     ctx.fillRect(ab.x, ab.y, ab.w, ab.h);
     ctx.restore();
@@ -148,21 +176,15 @@ export function Canvas() {
 
     // Overlays in CSS pixels.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.font = "600 11px SFT, sans-serif";
-    ctx.fillStyle = "#6c6c74";
-    if (getUi().smPreview) {
-      ctx.fillStyle = ACCENT;
-      ctx.fillText(`Preview: ${smRuntime?.sm.name ?? ""} / ${smRuntime?.current.state.name ?? ""}`, ab.x, ab.y - 10);
-      return;
-    }
-    ctx.fillText(`${doc.name}  ${doc.width} x ${doc.height}`, ab.x, ab.y - 10);
+    if (getUi().smPreview || getUi().preview) return;
+    if (getWorkspace().grid) drawGrid(ctx, doc, v);
     const sm = screenMat(v);
     const sel = editor.state.selection;
 
     if (hover.current && !sel.includes(hover.current) && doc.nodes[hover.current] && !drag.current) {
       ctx.beginPath();
       traceNode(ctx, doc, hover.current, sm);
-      ctx.strokeStyle = ACCENT;
+      ctx.strokeStyle = colors.accent;
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
@@ -170,7 +192,7 @@ export function Canvas() {
       if (!doc.nodes[id]) continue;
       ctx.beginPath();
       traceNode(ctx, doc, id, sm);
-      ctx.strokeStyle = ACCENT;
+      ctx.strokeStyle = colors.accent;
       ctx.lineWidth = 1;
       ctx.stroke();
     }
@@ -181,7 +203,7 @@ export function Canvas() {
         ctx.beginPath();
         corners.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
         ctx.closePath();
-        ctx.strokeStyle = ACCENT;
+        ctx.strokeStyle = colors.accent;
         ctx.lineWidth = 1;
         ctx.stroke();
         for (const [u, w] of HANDLES) {
@@ -197,7 +219,7 @@ export function Canvas() {
         const pv = apply(multiply(sm, n.parent ? worldMatrix(doc, n.parent) : [1, 0, 0, 1, 0, 0]), n.transform.x, n.transform.y);
         ctx.beginPath();
         ctx.arc(pv.x, pv.y, 3.5, 0, Math.PI * 2);
-        ctx.fillStyle = ACCENT;
+        ctx.fillStyle = colors.accent;
         ctx.fill();
       }
     } else if (sel.length > 1) {
@@ -206,7 +228,7 @@ export function Canvas() {
         const x0 = Math.min(...bs.map((b) => b.x)), y0 = Math.min(...bs.map((b) => b.y));
         const x1 = Math.max(...bs.map((b) => b.x + b.width)), y1 = Math.max(...bs.map((b) => b.y + b.height));
         const a = toScreen(v, x0, y0), b = toScreen(v, x1, y1);
-        ctx.strokeStyle = ACCENT;
+        ctx.strokeStyle = colors.accent;
         ctx.setLineDash([4, 3]);
         ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
         ctx.setLineDash([]);
@@ -218,7 +240,7 @@ export function Canvas() {
     if (epNode?.type === "path") drawPathEditor(ctx, doc, epNode, v, selPoint.current, pathHover.current);
     if (guides.current.length) {
       ctx.save();
-      ctx.strokeStyle = ACCENT;
+      ctx.strokeStyle = colors.accent;
       ctx.setLineDash([5, 4]);
       ctx.lineWidth = 1;
       for (const g of guides.current) {
@@ -239,15 +261,15 @@ export function Canvas() {
     const d = drag.current;
     if (d?.kind === "marquee") {
       const a = toScreen(v, d.wx, d.wy), b = toScreen(v, d.cx, d.cy);
-      ctx.fillStyle = "#ff3b2e12";
-      ctx.strokeStyle = ACCENT;
+      ctx.fillStyle = colors.soft;
+      ctx.strokeStyle = colors.accent;
       ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
       ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
     }
     if (d?.kind === "create") {
       const r = createRect(d);
       const a = toScreen(v, r.cx - r.w / 2, r.cy - r.h / 2);
-      ctx.strokeStyle = ACCENT;
+      ctx.strokeStyle = colors.accent;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       if (d.type === "ellipse") ctx.ellipse(a.x + (r.w * v.zoom) / 2, a.y + (r.h * v.zoom) / 2, (r.w * v.zoom) / 2, (r.h * v.zoom) / 2, 0, 0, Math.PI * 2);
@@ -257,7 +279,7 @@ export function Canvas() {
         ctx.arc(c.x, c.y, Math.hypot(d.cx - d.wx, d.cy - d.wy) * v.zoom, 0, Math.PI * 2);
       }
       ctx.stroke();
-      ctx.fillStyle = ACCENT;
+      ctx.fillStyle = colors.accent;
       ctx.font = "600 11px SFT, sans-serif";
       const label = d.type === "rect" || d.type === "ellipse" ? `${Math.round(r.w)} x ${Math.round(r.h)}` : `r ${Math.round(Math.hypot(d.cx - d.wx, d.cy - d.wy))}`;
       const lp = toScreen(v, d.cx, d.cy);
@@ -270,13 +292,35 @@ export function Canvas() {
 
   useEffect(() => {
     const el = wrap.current!;
-    const ro = new ResizeObserver(() => draw());
-    ro.observe(el);
-    fitView(el);
-    const off = editor.subscribe((e) => {
-      if (e.command === "doc.load") requestAnimationFrame(() => fitView(el));
+    setStage(el);
+    let size = { w: el.clientWidth, h: el.clientHeight };
+    // Keep the artwork centred in what is visible when panels open, close or resize.
+    const ro = new ResizeObserver(() => {
+      const { panX, panY } = getUi();
+      const dw = el.clientWidth - size.w, dh = el.clientHeight - size.h;
+      size = { w: el.clientWidth, h: el.clientHeight };
+      if ((dw || dh) && isFitted()) fitView();
+      else if (dw || dh) setUi({ panX: panX + dw / 2, panY: panY + dh / 2 });
+      draw();
     });
-    (window as unknown as { __animaFit?: () => void }).__animaFit = () => fitView(el);
+    ro.observe(el);
+    fitView();
+    const offTheme = onThemeChange(() => draw());
+    // Moving the window to a screen with another pixel density changes nothing React can see.
+    let dprQuery: MediaQueryList;
+    const onDpr = () => {
+      dprQuery?.removeEventListener("change", onDpr);
+      dprQuery = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
+      dprQuery.addEventListener("change", onDpr);
+      draw();
+    };
+    onDpr();
+    // React listens to wheel passively; pinch and Ctrl+wheel must not zoom the whole window.
+    const noPageZoom = (e: WheelEvent) => (e.ctrlKey || e.metaKey) && e.preventDefault();
+    el.addEventListener("wheel", noPageZoom, { passive: false });
+    const off = editor.subscribe((e) => {
+      if (e.command === "doc.load") requestAnimationFrame(fitView);
+    });
     const kd = (e: KeyboardEvent) => {
       if (e.code === "Space" && !(e.target instanceof HTMLInputElement)) space.current = true;
       if (pen.current && (e.key === "Enter" || e.key === "Escape")) {
@@ -303,6 +347,10 @@ export function Canvas() {
     window.addEventListener("keyup", ku);
     return () => {
       ro.disconnect();
+      setStage(null);
+      offTheme();
+      dprQuery.removeEventListener("change", onDpr);
+      el.removeEventListener("wheel", noPageZoom);
       off();
       window.removeEventListener("keydown", kd, true);
       window.removeEventListener("keyup", ku);
@@ -379,11 +427,13 @@ export function Canvas() {
     const v = view();
     const w = toWorld(v, s.x, s.y);
     const ui = getUi();
-    if (e.button === 1 || space.current) {
+    if (e.button === 1 || space.current || (e.button === 0 && (ui.tool === "hand" || ui.preview))) {
       drag.current = { kind: "pan", sx: s.x, sy: s.y, px: v.panX, py: v.panY };
       return;
     }
     if (e.button !== 0) return;
+    if (ui.tool === "hand") return;
+    if (ui.tool === "zoom") return zoomBy(e.altKey ? 1 / 1.5 : 1.5, s.x, s.y);
     const doc = viewDoc();
     if (ui.editPath && ui.tool === "select") {
       const node = doc.nodes[ui.editPath];
@@ -467,6 +517,12 @@ export function Canvas() {
     const doc = viewDoc();
     const c = cv.current!;
     if (!d) {
+      const ui = getUi();
+      if (ui.preview || ui.tool === "hand" || ui.tool === "zoom") {
+        c.style.cursor = ui.preview ? "default" : ui.tool === "hand" ? "grab" : e.altKey ? "zoom-out" : "zoom-in";
+        hover.current = null;
+        return;
+      }
       const ep = getUi().editPath;
       const epNode = ep ? doc.nodes[ep] : null;
       if (epNode?.type === "path") {
@@ -584,7 +640,7 @@ export function Canvas() {
   };
 
   const onDoubleClick = (e: React.MouseEvent) => {
-    if (getUi().smPreview) return;
+    if (getUi().smPreview || getUi().preview || getUi().tool === "hand" || getUi().tool === "zoom") return;
     const r = cv.current!.getBoundingClientRect();
     const v = view();
     const w = toWorld(v, e.clientX - r.left, e.clientY - r.top);
@@ -606,31 +662,32 @@ export function Canvas() {
     e.preventDefault();
     const r = cv.current!.getBoundingClientRect();
     const w = toWorld(view(), e.clientX - r.left, e.clientY - r.top);
+    const asset = e.dataTransfer.getData(ASSET_MIME);
+    if (asset) return placeImage(asset, w);
     for (const f of Array.from(e.dataTransfer.files)) await importFile(f, w);
   };
 
   const onWheel = (e: React.WheelEvent) => {
+    const s = local(e);
+    if (e.ctrlKey || e.metaKey) return zoomBy(Math.exp(-e.deltaY * 0.01), s.x, s.y);
     const v = view();
-    if (e.ctrlKey || e.metaKey) {
-      const s = local(e);
-      const zoom = Math.min(32, Math.max(0.05, v.zoom * Math.exp(-e.deltaY * 0.01)));
-      const w = toWorld(v, s.x, s.y);
-      setUi({ zoom, panX: s.x - w.x * zoom, panY: s.y - w.y * zoom });
-    } else setUi({ panX: v.panX - e.deltaX, panY: v.panY - e.deltaY });
+    setUi({ panX: v.panX - e.deltaX, panY: v.panY - e.deltaY });
   };
 
-  const ui = getUi();
-  const zoomBy = (f: number) => {
-    const el = wrap.current!;
-    const v = view();
-    const cx = el.clientWidth / 2, cy = el.clientHeight / 2;
-    const w = toWorld(v, cx, cy);
-    const zoom = Math.min(32, Math.max(0.05, v.zoom * f));
-    setUi({ zoom, panX: cx - w.x * zoom, panY: cy - w.y * zoom });
+  const onContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const ui = getUi();
+    if (ui.smPreview || ui.preview) return;
+    const r = cv.current!.getBoundingClientRect();
+    const w = toWorld(view(), e.clientX - r.left, e.clientY - r.top);
+    const hit = hitTest(viewDoc(), w.x, w.y, e.metaKey || e.ctrlKey);
+    if (!hit) run("select.set", { ids: [] });
+    else if (!editor.state.selection.includes(hit)) run("select.set", { ids: [hit] });
+    openMenu(e, layerMenu());
   };
 
   return (
-    <div className="stage" ref={wrap}>
+    <div className="canvas" ref={wrap}>
       <canvas
         ref={cv}
         onPointerDown={onDown}
@@ -646,17 +703,11 @@ export function Canvas() {
         }}
         onWheel={onWheel}
         onDoubleClick={onDoubleClick}
+        onContextMenu={onContextMenu}
         onDragOver={(e) => e.preventDefault()}
         onDrop={onDrop}
       />
       {textEdit && <TextEditor id={textEdit} onDone={() => setTextEdit(null)} />}
-      {ui.editPath && <div className="anim-badge" style={{ background: "var(--ink)", left: ui.mode === "animate" ? 300 : 12 }}>Editing points: click a segment to add, Delete removes, Alt breaks handles, Enter to finish</div>}
-      {ui.mode === "animate" && <div className="anim-badge">Animate mode: edits create keyframes</div>}
-      <div className="zoom">
-        <button onClick={() => zoomBy(1 / 1.25)} title="Zoom out">-</button>
-        <button onClick={() => fitView(wrap.current!)} title="Fit (Shift+1)">{Math.round(ui.zoom * 100)}%</button>
-        <button onClick={() => zoomBy(1.25)} title="Zoom in">+</button>
-      </div>
     </div>
   );
 }
@@ -723,13 +774,13 @@ function drawPen(ctx: CanvasRenderingContext2D, pen: Pen, v: View, mouse: { x: n
       ctx.beginPath();
       ctx.moveTo(i.x, i.y);
       ctx.lineTo(o.x, o.y);
-      ctx.strokeStyle = ACCENT;
+      ctx.strokeStyle = colors.accent;
       ctx.lineWidth = 1;
       ctx.stroke();
       for (const q of [i, o]) {
         ctx.beginPath();
         ctx.arc(q.x, q.y, 3, 0, Math.PI * 2);
-        ctx.fillStyle = ACCENT;
+        ctx.fillStyle = colors.accent;
         ctx.fill();
       }
     }
@@ -737,7 +788,7 @@ function drawPen(ctx: CanvasRenderingContext2D, pen: Pen, v: View, mouse: { x: n
     ctx.rect(s.x - 4, s.y - 4, 8, 8);
     ctx.fillStyle = "#fff";
     ctx.fill();
-    ctx.strokeStyle = ACCENT;
+    ctx.strokeStyle = colors.accent;
     ctx.stroke();
   }
 }
@@ -782,9 +833,9 @@ function TextEditor({ id, onDone }: { id: string; onDone: () => void }) {
         lineHeight: n.lineHeight,
         textAlign: n.align,
         color: "transparent",
-        caretColor: "#ff3b2e",
-        background: "rgba(255,59,46,0.06)",
-        border: "1.5px solid #ff3b2e",
+        caretColor: "var(--accent)",
+        background: "var(--accent-soft)",
+        border: "1.5px solid var(--accent)",
         borderRadius: 6,
         outline: "none",
         resize: "none",

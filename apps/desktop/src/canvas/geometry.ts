@@ -1,4 +1,4 @@
-import { apply, forEachSegment, invert, localMatrix, multiply, nodeContours, worldMatrix, type AnimaDocument, type AnimaNode, type Mat } from "@raveanima/core";
+import { apply, forEachSegment, invert, localMatrix, multiply, nodeContours, worldMatrix, type AnimaDocument, type AnimaNode, type Mat } from "@kinetra/core";
 
 export interface View {
   zoom: number;

@@ -3,7 +3,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createCanvas, GlobalFonts, loadImage, type SKRSContext2D } from "@napi-rs/canvas";
-import { evaluate, getAnimation, loadImages, renderDocument, setTextMeasurer, type AnimaDocument, type Ctx2D } from "@raveanima/core";
+import { evaluate, getAnimation, loadImages, renderDocument, setTextMeasurer, type AnimaDocument, type Ctx2D } from "@kinetra/core";
 
 // Skia only sees system font dirs; add the user's own fonts (e.g. ~/.fonts/sf-pro) so text renders as designed.
 // loadFontsFromDir is not recursive, so walk subfolders too (following symlinks: ~/.fonts/x is often a link).

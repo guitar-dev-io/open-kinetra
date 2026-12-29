@@ -1,13 +1,13 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
-import { embedHtml, exportLottie, exportSvg, migrateDocument, type AnimaDocument } from "@raveanima/core";
+import { embedHtml, exportLottie, exportSvg, migrateDocument, type AnimaDocument } from "@kinetra/core";
 
 declare const __PLAYER_JS__: string;
 import { renderPng, renderVideo } from "./render.js";
 
 export function readDocument(path: string): AnimaDocument {
   const doc = JSON.parse(readFileSync(path, "utf8")) as AnimaDocument;
-  if (doc.format !== "anima") throw new Error(`${path} is not a RaveAnima document`);
+  if (doc.format !== "anima") throw new Error(`${path} is not a Kinetra document`);
   return migrateDocument(doc);
 }
 

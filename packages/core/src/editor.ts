@@ -48,7 +48,7 @@ interface HistoryEntry {
   key?: string;
 }
 
-const HISTORY_LIMIT = 200;
+export const HISTORY_LIMIT = 200;
 
 /**
  * One editor session: the document, selection, playhead and undo history, plus the command

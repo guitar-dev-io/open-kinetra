@@ -1,9 +1,10 @@
 {
-  "name": "@raveanima/headless",
+  "name": "@kinetra/headless",
   "version": "0.2.0",
   "private": true,
   "type": "module",
   "bin": {
+    "kinetra": "dist/anima.js",
     "raveanima": "dist/anima.js",
     "anima": "dist/anima.js"
   },
@@ -11,17 +12,17 @@
     "build": "node build.mjs"
   },
   "dependencies": {
-    "@raveanima/core": "*",
+    "@kinetra/core": "*",
     "@modelcontextprotocol/sdk": "^1.20.0",
     "@napi-rs/canvas": "^1.0.11",
     "zod": "^4.1.0"
   },
   "license": "MIT",
   "author": "Dias Zhumagaliyev <hello@dias.now> (https://dias.now)",
-  "homepage": "https://github.com/vibecoderkz/raveanima",
+  "homepage": "https://github.com/guitar-dev-io/open-kinetra",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/vibecoderkz/raveanima.git",
+    "url": "git+https://github.com/guitar-dev-io/open-kinetra.git",
     "directory": "packages/headless"
   }
 }

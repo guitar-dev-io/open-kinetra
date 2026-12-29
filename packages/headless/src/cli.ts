@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { ANIMA_VERSION, ATTRIBUTION, PRODUCT_NAME, createDocument, createEditor } from "@raveanima/core";
+import { ANIMA_VERSION, ATTRIBUTION, PRODUCT_NAME, createDocument, createEditor } from "@kinetra/core";
 import { z } from "zod";
 import { BridgeBackend, DEFAULT_BRIDGE_PORT, DEFAULT_TOKEN_FILE, LocalBackend } from "./backend.js";
 import { GUIDE } from "./guide.js";
@@ -10,25 +10,25 @@ import { renderContactSheet } from "./render.js";
 
 const HELP = `${PRODUCT_NAME} ${ANIMA_VERSION}: 2D vector design and animation, for humans and AI agents
 
-Usage ("anima" is an alias of "raveanima"):
-  raveanima new <file.anima> [--width 1080] [--height 1080] [--background #ffffff] [--fps 60]
-  raveanima inspect <file.anima>
-  raveanima run <file.anima> <command> [json-params]      run one command and save the file
-  raveanima batch <file.anima> <steps.json | ->           run [{command, params}] as one step and save
-  raveanima export <file.anima> <out> [--time s] [--scale n] [--fps n] [--loops n]
+Usage ("anima" is an alias of "kinetra"):
+  kinetra new <file.anima> [--width 1080] [--height 1080] [--background #ffffff] [--fps 60]
+  kinetra inspect <file.anima>
+  kinetra run <file.anima> <command> [json-params]      run one command and save the file
+  kinetra batch <file.anima> <steps.json | ->           run [{command, params}] as one step and save
+  kinetra export <file.anima> <out> [--time s] [--scale n] [--fps n] [--loops n]
                                                           out: .json (Lottie) .html (interactive) .svg .png .mp4 .webm .mov .gif .anima
-  raveanima sheet <file.anima> <out.png> [--frames 8] [--keys]
+  kinetra sheet <file.anima> <out.png> [--frames 8] [--keys]
                                                           contact sheet (--keys: sample around keyframes)
-  raveanima commands [--filter text] [--json]
-  raveanima guide                                         primer for agents
-  raveanima mcp [--live] [--port ${DEFAULT_BRIDGE_PORT}] [--token-file path] [--root dir]...
+  kinetra commands [--filter text] [--json]
+  kinetra guide                                         primer for agents
+  kinetra mcp [--live] [--port ${DEFAULT_BRIDGE_PORT}] [--token-file path] [--root dir]...
                                                           MCP server on stdio (headless, or --live to drive the open window)
-  raveanima --version
+  kinetra --version
 
 ${ATTRIBUTION}`;
 
 function fail(msg: string): never {
-  process.stderr.write(`raveanima: ${msg}\n`);
+  process.stderr.write(`kinetra: ${msg}\n`);
   process.exit(1);
 }
 
@@ -88,7 +88,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     }
     case "run": {
       const [file, command, params] = rest;
-      if (!file || !command) fail("run: usage raveanima run <file.anima> <command> [json-params]");
+      if (!file || !command) fail("run: usage kinetra run <file.anima> <command> [json-params]");
       const ed = createEditor(readDocument(file));
       const result = ed.execute(command, parseJson(params, "params"));
       const def = ed.command(command);
@@ -97,7 +97,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     }
     case "batch": {
       const [file, src] = rest;
-      if (!file || !src) fail("batch: usage raveanima batch <file.anima> <steps.json | ->");
+      if (!file || !src) fail("batch: usage kinetra batch <file.anima> <steps.json | ->");
       const raw = src === "-" ? readFileSync(0, "utf8") : readFileSync(src, "utf8");
       const steps = z.array(z.object({ command: z.string(), params: z.unknown().optional() })).parse(parseJson(raw, "steps"));
       const ed = createEditor(readDocument(file));
@@ -107,12 +107,12 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     }
     case "export": {
       const [file, out] = rest;
-      if (!file || !out) fail("export: usage raveanima export <file.anima> <out>");
+      if (!file || !out) fail("export: usage kinetra export <file.anima> <out>");
       return print(await exportTo(readDocument(file), out, { time: num(o.time), scale: num(o.scale), fps: num(o.fps), loops: num(o.loops) }));
     }
     case "sheet": {
       const [file, out] = rest;
-      if (!file || !out) fail("sheet: usage raveanima sheet <file.anima> <out.png>");
+      if (!file || !out) fail("sheet: usage kinetra sheet <file.anima> <out.png>");
       writeFileSync(out, await renderContactSheet(readDocument(file), { frames: num(o.frames), mode: o.keys ? "keys" : "even" }));
       return print({ path: out });
     }
@@ -129,6 +129,6 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       return;
     }
     default:
-      fail(`unknown command "${cmd}". Run raveanima --help`);
+      fail(`unknown command "${cmd}". Run kinetra --help`);
   }
 }
