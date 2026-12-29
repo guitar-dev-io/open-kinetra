@@ -122,9 +122,12 @@ npx tsx examples/owl-interactive.ts   # adds hover and click states
 
 ## Releases
 
-`node scripts/version.mjs set 0.3.0` writes the version everywhere. Pushing a tag such as `v0.3.0` runs
-`.github/workflows/release.yml`: it builds installers for Linux, Windows and macOS into a draft release, and publishes
-`open-kinetra` to npm when the repository has an `NPM_TOKEN` secret. Installers are unsigned until certificates are added.
+1. `node scripts/version.mjs set 0.4.0` writes the version everywhere; run `npm install` and merge it to `main`.
+2. On GitHub: Actions, **Release**, **Run workflow**. It builds installers for Linux, Windows and macOS into a draft release.
+   Tick the npm box to publish the CLI as `open-kinetra` too (needs an `NPM_TOKEN` secret).
+3. Try the installers, then press Publish on the draft. That creates the tag.
+
+Installers are unsigned until certificates are added.
 
 ## Names kept for compatibility
 
