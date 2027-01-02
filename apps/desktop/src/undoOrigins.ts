@@ -8,11 +8,20 @@ export class UndoOrigins {
   private undo: Origin[] = [];
   private redo: Origin[] = [];
   private lastRequest: number | null = null;
+  /** The state before the latest batch, to return to if it fails. */
+  private beforeBatch: { id: string; undo: Origin[]; redo: Origin[]; lastRequest: number | null } | null = null;
 
   constructor(private limit: number) {}
 
-  /** `depth` is the undo stack length after the event; `request` is the agent request being served, if any. */
-  onChange(command: string, mutates: boolean, depth: number, request: number | null) {
+  /** `depth` is the undo stack length after the event; `request` is the agent request being served, if any; `batch` is the batch the event belongs to. */
+  onChange(command: string, mutates: boolean, depth: number, request: number | null, batch?: string) {
+    if (batch && batch !== this.beforeBatch?.id) this.beforeBatch = { id: batch, undo: [...this.undo], redo: [...this.redo], lastRequest: this.lastRequest };
+    if (command === "batch" && this.beforeBatch) {
+      // A failed batch rolled back, and the editor restored both of its stacks.
+      ({ undo: this.undo, redo: this.redo, lastRequest: this.lastRequest } = this.beforeBatch);
+      this.beforeBatch = null;
+      return;
+    }
     if (command === "doc.load") {
       this.undo = [];
       this.redo = [];
@@ -29,7 +38,7 @@ export class UndoOrigins {
       return;
     }
     if (depth < this.undo.length) {
-      this.undo.length = depth; // a failed batch rolled back
+      this.undo.length = depth;
       return;
     }
     if (!mutates) return;

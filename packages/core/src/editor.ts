@@ -39,6 +39,8 @@ export interface ExecuteOptions {
 export interface ChangeEvent {
   command: string;
   state: EditorState;
+  /** Same value on every event of one batch, including the "batch" event that reports its rollback. */
+  batch?: string;
 }
 
 interface HistoryEntry {
@@ -60,6 +62,7 @@ export class Editor {
   private undoStack: HistoryEntry[] = [];
   private redoStack: HistoryEntry[] = [];
   private listeners = new Set<(e: ChangeEvent) => void>();
+  private activeBatch?: string;
   dirty = false;
 
   constructor(commands: CommandDef[] = [], doc: AnimaDocument = createDocument()) {
@@ -134,14 +137,21 @@ export class Editor {
     const key = `batch-${Math.random().toString(36).slice(2)}`;
     const results: unknown[] = [];
     const undoLen = this.undoStack.length;
+    // Copies: steps push, trim a full undo stack and clear redo, and a failed batch must leave no trace.
+    const before = { undo: [...this.undoStack], redo: [...this.redoStack], dirty: this.dirty };
+    this.activeBatch = key;
     try {
       for (const s of steps) results.push(this.execute(s.command, s.params ?? {}, { historyKey: key }));
     } catch (err) {
       this.state.doc = snapshot.doc;
       this.state.selection = snapshot.selection;
-      this.undoStack.length = undoLen;
+      this.undoStack = before.undo;
+      this.redoStack = before.redo;
+      this.dirty = before.dirty;
       this.emit("batch");
       throw err;
+    } finally {
+      this.activeBatch = undefined;
     }
     if (this.undoStack.length > undoLen) this.undoStack.splice(undoLen, this.undoStack.length - undoLen, snapshot);
     return results;
@@ -150,8 +160,8 @@ export class Editor {
   undo(): boolean {
     const e = this.undoStack.pop();
     if (!e) return false;
-    this.redoStack.push({ doc: clone(this.state.doc), selection: [...this.state.selection], label: e.label });
-    this.state.doc = e.doc;
+    this.redoStack.push({ doc: this.state.doc, selection: [...this.state.selection], label: e.label });
+    this.state.doc = clone(e.doc); // later edits must not reach the entry: a failed batch puts it back
     this.state.selection = e.selection;
     this.pruneSelection();
     this.dirty = true;
@@ -162,8 +172,8 @@ export class Editor {
   redo(): boolean {
     const e = this.redoStack.pop();
     if (!e) return false;
-    this.undoStack.push({ doc: clone(this.state.doc), selection: [...this.state.selection], label: e.label });
-    this.state.doc = e.doc;
+    this.undoStack.push({ doc: this.state.doc, selection: [...this.state.selection], label: e.label });
+    this.state.doc = clone(e.doc); // later edits must not reach the entry: a failed batch puts it back
     this.state.selection = e.selection;
     this.pruneSelection();
     this.dirty = true;
@@ -194,6 +204,6 @@ export class Editor {
   }
 
   private emit(command: string): void {
-    for (const l of this.listeners) l({ command, state: this.state });
+    for (const l of this.listeners) l({ command, state: this.state, batch: this.activeBatch });
   }
 }

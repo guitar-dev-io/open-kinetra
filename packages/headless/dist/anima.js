@@ -29201,6 +29201,7 @@ var Editor = class {
   undoStack = [];
   redoStack = [];
   listeners = /* @__PURE__ */ new Set();
+  activeBatch;
   dirty = false;
   constructor(commands = [], doc = createDocument()) {
     this.state = { doc, selection: [], time: 0 };
@@ -29268,14 +29269,20 @@ var Editor = class {
     const key = `batch-${Math.random().toString(36).slice(2)}`;
     const results = [];
     const undoLen = this.undoStack.length;
+    const before = { undo: [...this.undoStack], redo: [...this.redoStack], dirty: this.dirty };
+    this.activeBatch = key;
     try {
       for (const s of steps) results.push(this.execute(s.command, s.params ?? {}, { historyKey: key }));
     } catch (err2) {
       this.state.doc = snapshot.doc;
       this.state.selection = snapshot.selection;
-      this.undoStack.length = undoLen;
+      this.undoStack = before.undo;
+      this.redoStack = before.redo;
+      this.dirty = before.dirty;
       this.emit("batch");
       throw err2;
+    } finally {
+      this.activeBatch = void 0;
     }
     if (this.undoStack.length > undoLen) this.undoStack.splice(undoLen, this.undoStack.length - undoLen, snapshot);
     return results;
@@ -29283,8 +29290,8 @@ var Editor = class {
   undo() {
     const e = this.undoStack.pop();
     if (!e) return false;
-    this.redoStack.push({ doc: clone(this.state.doc), selection: [...this.state.selection], label: e.label });
-    this.state.doc = e.doc;
+    this.redoStack.push({ doc: this.state.doc, selection: [...this.state.selection], label: e.label });
+    this.state.doc = clone(e.doc);
     this.state.selection = e.selection;
     this.pruneSelection();
     this.dirty = true;
@@ -29294,8 +29301,8 @@ var Editor = class {
   redo() {
     const e = this.redoStack.pop();
     if (!e) return false;
-    this.undoStack.push({ doc: clone(this.state.doc), selection: [...this.state.selection], label: e.label });
-    this.state.doc = e.doc;
+    this.undoStack.push({ doc: this.state.doc, selection: [...this.state.selection], label: e.label });
+    this.state.doc = clone(e.doc);
     this.state.selection = e.selection;
     this.pruneSelection();
     this.dirty = true;
@@ -29321,7 +29328,7 @@ var Editor = class {
     this.state.selection = this.state.selection.filter((id) => id in this.state.doc.nodes);
   }
   emit(command) {
-    for (const l of this.listeners) l({ command, state: this.state });
+    for (const l of this.listeners) l({ command, state: this.state, batch: this.activeBatch });
   }
 };
 
@@ -29745,6 +29752,7 @@ var coreCommands = [
     params: external_exports.object({ ids: external_exports.array(Id).min(1) }),
     mutates: true,
     run: ({ doc }, p) => {
+      for (const id of p.ids) getNode(doc, id);
       for (const id of p.ids) if (doc.nodes[id]) removeNode(doc, id);
       return { deleted: p.ids };
     }

@@ -363,6 +363,8 @@ export const coreCommands: CommandDef[] = [
     params: z.object({ ids: z.array(Id).min(1) }),
     mutates: true,
     run: ({ doc }, p) => {
+      for (const id of p.ids) getNode(doc, id); // unknown ids are an error, before anything is removed
+      // A listed child may already be gone with its listed parent.
       for (const id of p.ids) if (doc.nodes[id]) removeNode(doc, id);
       return { deleted: p.ids };
     },

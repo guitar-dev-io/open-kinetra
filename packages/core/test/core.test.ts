@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEase, createEditor, cubicBezier, evaluate, exportLottie, exportSvg, lerpColor, localTime, nodeBounds, renderFrame, type Ctx2D } from "../src/index.js";
+import { HISTORY_LIMIT, applyEase, createEditor, cubicBezier, evaluate, exportLottie, exportSvg, lerpColor, localTime, nodeBounds, renderFrame, type Ctx2D } from "../src/index.js";
 
 describe("easing", () => {
   it("solves cubic-bezier endpoints and symmetry", () => {
@@ -66,6 +66,56 @@ describe("editor commands", () => {
     expect(Object.keys(ed.doc.nodes)).toHaveLength(0);
     ed.batch([{ command: "node.add", params: { type: "rect" } }, { command: "node.add", params: { type: "star" } }]);
     expect(ed.history().undo).toHaveLength(1);
+  });
+
+  const bad = { command: "node.update", params: { id: "nope", props: {} } };
+
+  it("a failed batch keeps redo and the saved state", () => {
+    const ed = createEditor();
+    const { id } = ed.execute<{ id: string }>("node.add", { type: "rect" });
+    ed.undo();
+    ed.dirty = false;
+    expect(() => ed.batch([{ command: "node.add", params: { type: "star" } }, bad])).toThrow(/nope/);
+    expect(ed.dirty).toBe(false);
+    expect(ed.history()).toEqual({ undo: [], redo: ["Add shape"] });
+    ed.redo();
+    expect(ed.doc.nodes[id]!.type).toBe("rect");
+  });
+
+  it("a failed batch leaves no empty undo step when history is full", () => {
+    const ed = createEditor();
+    const { id } = ed.execute<{ id: string }>("node.add", { type: "rect" });
+    for (let x = 1; x <= HISTORY_LIMIT + 5; x++) ed.execute("node.update", { id, props: { transform: { x } } });
+    expect(() => ed.batch([{ command: "node.update", params: { id, props: { opacity: 0.5 } } }, bad])).toThrow();
+    expect(ed.history().undo).toHaveLength(HISTORY_LIMIT);
+    ed.undo();
+    expect(ed.doc.nodes[id]!.transform.x).toBe(HISTORY_LIMIT + 4);
+  });
+
+  it("a failed batch that undid and edited leaves history intact", () => {
+    const ed = createEditor();
+    const { id } = ed.execute<{ id: string }>("node.add", { type: "rect", props: { opacity: 1 } });
+    ed.execute("node.update", { id, props: { opacity: 0.5 } });
+    expect(() => ed.batch([{ command: "history.undo" }, { command: "node.update", params: { id, props: { opacity: 0.2 } } }, bad])).toThrow();
+    expect(ed.doc.nodes[id]!.opacity).toBe(0.5);
+    ed.undo();
+    expect(ed.doc.nodes[id]!.opacity).toBe(1);
+  });
+
+  it("node.delete rejects unknown ids, deletes nothing and adds no undo step", () => {
+    const ed = createEditor();
+    const { id } = ed.execute<{ id: string }>("node.add", { type: "rect" });
+    expect(() => ed.execute("node.delete", { ids: [id, "nope"] })).toThrow(/"nope" not found/);
+    expect(ed.doc.nodes[id]).toBeDefined();
+    expect(ed.history().undo).toHaveLength(1);
+  });
+
+  it("node.delete accepts a group together with its child", () => {
+    const ed = createEditor();
+    const { id } = ed.execute<{ id: string }>("node.add", { type: "rect" });
+    const group = ed.execute<{ id: string }>("node.group", { ids: [id] }).id;
+    ed.execute("node.delete", { ids: [group, id] });
+    expect(Object.keys(ed.doc.nodes)).toHaveLength(0);
   });
 
   it("groups and ungroups while keeping world placement", () => {
