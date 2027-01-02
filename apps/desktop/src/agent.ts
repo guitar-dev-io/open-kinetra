@@ -51,7 +51,7 @@ const origins = new UndoOrigins(HISTORY_LIMIT);
 let request: number | null = null;
 let seq = 0;
 const mutates = (id: string) => editor.commands(id).some((c) => c.id === id && c.mutates);
-editor.subscribe((e) => origins.onChange(e.command, mutates(e.command), editor.history().undo.length, request));
+editor.subscribe((e) => origins.onChange(e.command, mutates(e.command), editor.history().undo.length, request, e.batch));
 
 let idle: ReturnType<typeof setTimeout> | undefined;
 
